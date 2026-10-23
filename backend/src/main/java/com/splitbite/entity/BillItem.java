@@ -28,6 +28,18 @@ public class BillItem {
         this.quantity = quantity;
         this.bill = bill;
     }
+    
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public void setPrice(BigDecimal price) {
+        this.price = price;
+    }
+
+    public void setQuantity(int quantity) {
+        this.quantity = quantity;
+    }
 
     public Long getId() {
         return id;
