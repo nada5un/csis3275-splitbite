@@ -7,15 +7,26 @@ import org.springframework.stereotype.Service;
 import com.splitbite.entity.Bill;
 import com.splitbite.repository.BillRepository;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.List;
+
+import com.splitbite.entity.BillItem;
+import com.splitbite.repository.BillItemRepository;
+
 @Service
 public class BillService {
 
-    private final BillRepository billRepository;
+	private final BillRepository billRepository;
+	private final BillItemRepository billItemRepository;
 
-    public BillService(BillRepository billRepository) {
-        this.billRepository = billRepository;
-    }
+	public BillService(
+	        BillRepository billRepository,
+	        BillItemRepository billItemRepository) {
 
+	    this.billRepository = billRepository;
+	    this.billItemRepository = billItemRepository;
+	}
     public Bill createBill(String name) {
 
         String shareCode;
@@ -37,5 +48,67 @@ public class BillService {
                 .orElseThrow(() ->
                     new java.util.NoSuchElementException("Bill not found")
                 );
+    }
+    
+    public Bill updateTaxAndTip(
+            String shareCode,
+            BigDecimal tax,
+            BigDecimal tip,
+            BigDecimal tipPercent) {
+
+        Bill bill = getBillByShareCode(shareCode);
+
+        // Validate tax amount
+        if (tax == null || tax.signum() < 0
+                || tax.scale() > 2) {
+            throw new IllegalArgumentException("Invalid tax amount");
+        }
+
+        if ((tip == null) == (tipPercent == null)) {
+            throw new IllegalArgumentException(
+                    "Provide either tip or tipPercent");
+        }
+
+        BigDecimal finalTip;
+
+        if (tipPercent != null) {
+
+            if (tipPercent.signum() < 0) {
+                throw new IllegalArgumentException(
+                        "Invalid tip percentage");
+            }
+
+            // Calculate subtotal from all receipt items
+            List<BillItem> items =
+                    billItemRepository.findByBill_Id(bill.getId());
+
+            BigDecimal subtotal = BigDecimal.ZERO;
+
+            for (BillItem item : items) {
+                BigDecimal itemTotal = item.getPrice()
+                        .multiply(BigDecimal.valueOf(item.getQuantity()));
+
+                subtotal = subtotal.add(itemTotal);
+            }
+
+            finalTip = subtotal
+                    .multiply(tipPercent)
+                    .divide(BigDecimal.valueOf(100), 2,
+                            RoundingMode.HALF_UP);
+
+        } else {
+
+            if (tip.signum() < 0 || tip.scale() > 2) {
+                throw new IllegalArgumentException(
+                        "Invalid tip amount");
+            }
+
+            finalTip = tip;
+        }
+
+        bill.setTax(tax);
+        bill.setTip(finalTip);
+
+        return billRepository.save(bill);
     }
 }
