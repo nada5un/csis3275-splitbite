@@ -1,161 +1,329 @@
 # SplitBite
 
-SplitBite is a web-based restaurant bill-splitting application for groups in British Columbia, Canada. It uses a Spring Boot REST API, H2 database, and a Vue frontend (in progress). Guests will be able to join a bill using a share code, claim items, and see their share of tax and tip.
+**CSIS 3275 Software Engineering — Individual Project**
 
-## Tech stack
+SplitBite is a web-based restaurant bill-splitting application designed initially for British Columbia, Canada. A bill creator enters receipt items and shares a code; guests join by name, claim the food they ordered, split shared dishes, and view itemized amounts including tax and tip. No account, app download, or payment processing is required.
 
-- Backend: Java 25, Spring Boot, Maven, Spring Web, Spring Data JPA
-- Database: H2 (in-memory during development)
-- Frontend: Vue 3 + Vite (in progress)
+**Current progress:** The core backend APIs for user stories 1–12 have been implemented and manually tested during development. The Vue frontend is not yet connected, and receipt OCR is a planned advanced feature. The descriptions below reflect the code developed in this project conversation; review against the latest local source before publishing or deploying.
 
-## Run locally
+## Technology stack
 
-1. Open `backend/` as a Spring Boot project in Eclipse and run `BackendApplication.java` as **Spring Boot App**.
-2. Confirm the backend is running at `http://localhost:8080`.
-3. Optionally, open another terminal in `frontend/`, run `npm install`, then `npm run dev` to start the existing Vue development app.
+- **Backend:** Java 25, Spring Boot, Maven, Spring Web, Spring Data JPA, Validation
+- **Database:** H2 (in-memory for development)
+- **Frontend:** Vue 3 + Vite (initial scaffold; integration pending)
+- **Development:** Eclipse, VS Code, Windows PowerShell
 
-> **Testing:** Commands below are for **Windows PowerShell**, not Command Prompt (CMD). Keep Spring Boot running while testing. Copy one code block at a time. The `shareCode` and `itemId` are generated values, so avoid hard-coding them.
+## Project structure
 
-## API testing (PowerShell)
-
-### 1. Health check
-
-```powershell
-Invoke-RestMethod -Uri "http://localhost:8080/api/health" -Method GET
+```text
+csis3275-splitbite/
+├── README.md
+├── backend/
+│   ├── pom.xml
+│   └── src/main/
+│       ├── java/com/splitbite/
+│       │   ├── controller/
+│       │   │   ├── HealthController.java
+│       │   │   ├── BillController.java
+│       │   │   ├── BillItemController.java
+│       │   │   ├── ParticipantController.java
+│       │   │   ├── ItemClaimController.java
+│       │   │   └── BillSummaryController.java
+│       │   ├── entity/               # Bill, BillItem, Participant, ItemClaim
+│       │   ├── repository/           # JPA repositories
+│       │   └── service/              # Business logic and summary calculations
+│       └── resources/application.properties
+└── frontend/                        # Vue 3 + Vite scaffold
 ```
 
-Expected: `status` is `UP` and `application` is `SplitBite`.
+## Running locally
 
-### 2. Create a bill — `POST /api/bills`
+1. Import `backend/` into Eclipse as an existing Maven / Spring Boot project.
+2. Use a JDK compatible with the project's `pom.xml` (currently **Java 25**).
+3. Run the application's main class (`BackendApplication.java`) as **Spring Boot App**.
+4. Check `http://localhost:8080/api/health` for `{"status":"UP","application":"SplitBite"}`.
+5. Optional frontend scaffold: from `frontend/`, run `npm install` and `npm run dev`. This does **not** yet provide the complete bill-splitting UI.
+
+### Local database
+
+Configured in `backend/src/main/resources/application.properties`:
+
+```properties
+spring.datasource.url=jdbc:h2:mem:splitbite
+spring.datasource.driver-class-name=org.h2.Driver
+spring.datasource.username=sa
+spring.datasource.password=
+spring.jpa.hibernate.ddl-auto=update
+spring.jpa.show-sql=true
+spring.h2.console.enabled=true
+spring.h2.console.path=/h2-console
+```
+
+Visit `http://localhost:8080/h2-console`, enter JDBC URL `jdbc:h2:mem:splitbite`, username `sa`, and leave the password blank.
+
+**Important:** The H2 database is **in memory**. Restarting the backend clears all bills, items, participants, and claims. Recreate test data after each restart.
+
+## Data model
+
+| Entity | Purpose | Main fields / relationships |
+| --- | --- | --- |
+| `Bill` | One restaurant bill | `id`, `name`, unique-looking generated `shareCode`, `tax`, `tip` |
+| `BillItem` | A receipt line | `id`, `name`, `price`, `quantity`; many-to-one `Bill` |
+| `Participant` | Guest joining a bill | `id`, `name`; many-to-one `Bill` |
+| `ItemClaim` | Assignment of an item to a guest | `id`; many-to-one `BillItem` and `Participant` |
+
+`ItemClaim` prevents the **same participant** claiming the **same item** twice; multiple different participants can claim an item. Each participant's portion is computed from `price × quantity` divided among claimants.
+
+## API reference
+
+Base URL: `http://localhost:8080/api`
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| GET | `/health` | Health check |
+| POST | `/bills` | Create a bill and generate a share code |
+| GET | `/bills/{shareCode}` | Find a bill using its share code |
+| POST | `/bills/{shareCode}/items` | Add a receipt item |
+| GET | `/bills/{shareCode}/items` | List items |
+| PUT | `/bills/{shareCode}/items/{itemId}` | Edit an item |
+| DELETE | `/bills/{shareCode}/items/{itemId}` | Delete an item |
+| POST | `/bills/{shareCode}/participants` | Join as a guest |
+| GET | `/bills/{shareCode}/participants` | List participants |
+| POST | `/bills/{shareCode}/items/{itemId}/claims` | Claim an item (`participantId` in body) |
+| GET | `/bills/{shareCode}/items/{itemId}/claims` | List claims on an item |
+| DELETE | `/bills/{shareCode}/items/{itemId}/claims/{participantId}` | Unclaim an item |
+| GET | `/bills/{shareCode}/items/{itemId}/claims/split` | Get per-person split for an item |
+| PUT | `/bills/{shareCode}/charges` | Set receipt tax and tip amount or percentage |
+| GET | `/bills/{shareCode}/summary` | Get overall and per-participant totals |
+
+## API testing — Windows PowerShell
+
+> Execute in **PowerShell** (not CMD), while Spring Boot is running. Run blocks in order **in the same terminal session** so `$code`, `$sally`, and other variables are reused. Never manually type a changing share code.
+
+### 1. Health check and create a bill
 
 ```powershell
+$baseUrl = "http://localhost:8080/api"
+Invoke-RestMethod -Uri "$baseUrl/health"
+
 $bill = Invoke-RestMethod `
-  -Uri "http://localhost:8080/api/bills" `
-  -Method POST `
+  -Uri "$baseUrl/bills" -Method POST `
   -ContentType "application/json" `
   -Body '{"name":"Dinner with Friends"}'
-
-$bill | ConvertTo-Json
 $code = $bill.shareCode
-Write-Host "Share code: $code"
+$bill | Format-List
+Write-Host "Test share code: $code"
 ```
 
-Expected: JSON containing an `id`, a `name`, a generated `shareCode`, `tax`, and `tip`.
-
-### 3. Get bill by share code — `GET /api/bills/{shareCode}`
-
 ```powershell
-Invoke-RestMethod -Uri "http://localhost:8080/api/bills/$code" -Method GET | ConvertTo-Json
+# Get the same bill using the generated share code
+Invoke-RestMethod -Uri "$baseUrl/bills/$code"
 ```
 
-The returned bill should match the bill created in step 2.
-
-### 4. Add an item — `POST /api/bills/{shareCode}/items`
+### 2. Add, list and edit receipt items
 
 ```powershell
-$item = Invoke-RestMethod `
-  -Uri "http://localhost:8080/api/bills/$code/items" `
-  -Method POST `
+$ramen = Invoke-RestMethod `
+  -Uri "$baseUrl/bills/$code/items" -Method POST `
   -ContentType "application/json" `
-  -Body '{"name":"Spicy Tonkotsu Ramen","price":18.99,"quantity":2}'
+  -Body '{"name":"Ramen","price":30.00,"quantity":1}'
 
-$item | ConvertTo-Json
-$itemId = $item.id
-Write-Host "Item ID: $itemId"
+$takoyaki = Invoke-RestMethod `
+  -Uri "$baseUrl/bills/$code/items" -Method POST `
+  -ContentType "application/json" `
+  -Body '{"name":"Takoyaki","price":10.00,"quantity":1}'
+
+Invoke-RestMethod -Uri "$baseUrl/bills/$code/items" | Format-Table
+
+# Edit the ramen description without changing the example total
+Invoke-RestMethod `
+  -Uri "$baseUrl/bills/$code/items/$($ramen.id)" -Method PUT `
+  -ContentType "application/json" `
+  -Body '{"name":"Spicy Ramen","price":30.00,"quantity":1}'
 ```
 
-Expected: item data with `price` = `18.99`, `quantity` = `2`, and the generated `id`.
-
-### 5. List items — `GET /api/bills/{shareCode}/items`
+### 3. Join the bill as two guests
 
 ```powershell
-Invoke-RestMethod -Uri "http://localhost:8080/api/bills/$code/items" -Method GET | ConvertTo-Json
+$sally = Invoke-RestMethod `
+  -Uri "$baseUrl/bills/$code/participants" -Method POST `
+  -ContentType "application/json" -Body '{"name":"Sally"}'
+
+$alex = Invoke-RestMethod `
+  -Uri "$baseUrl/bills/$code/participants" -Method POST `
+  -ContentType "application/json" -Body '{"name":"Alex"}'
+
+Invoke-RestMethod -Uri "$baseUrl/bills/$code/participants" | Format-Table
 ```
 
-Expected: an array containing the item created in step 4.
+### 4. Claim items and inspect shared splitting
 
-### 6. Update an item — `PUT /api/bills/{shareCode}/items/{itemId}`
+```powershell
+# Sally claims Ramen ($30); Alex claims Takoyaki ($10)
+Invoke-RestMethod `
+  -Uri "$baseUrl/bills/$code/items/$($ramen.id)/claims" -Method POST `
+  -ContentType "application/json" `
+  -Body (@{ participantId = $sally.id } | ConvertTo-Json)
+
+Invoke-RestMethod `
+  -Uri "$baseUrl/bills/$code/items/$($takoyaki.id)/claims" -Method POST `
+  -ContentType "application/json" `
+  -Body (@{ participantId = $alex.id } | ConvertTo-Json)
+
+# View claims and the per-person split
+Invoke-RestMethod -Uri "$baseUrl/bills/$code/items/$($ramen.id)/claims" | Format-Table
+Invoke-RestMethod -Uri "$baseUrl/bills/$code/items/$($ramen.id)/claims/split" | Format-Table
+```
+
+To test **sharing a single item**, add Sally as a second claimant of Takoyaki. The expected split is **$5.00 each**:
 
 ```powershell
 Invoke-RestMethod `
-  -Uri "http://localhost:8080/api/bills/$code/items/$itemId" `
-  -Method PUT `
+  -Uri "$baseUrl/bills/$code/items/$($takoyaki.id)/claims" -Method POST `
   -ContentType "application/json" `
-  -Body '{"name":"Spicy Tonkotsu Ramen","price":19.99,"quantity":2}' | ConvertTo-Json
+  -Body (@{ participantId = $sally.id } | ConvertTo-Json)
+
+Invoke-RestMethod -Uri "$baseUrl/bills/$code/items/$($takoyaki.id)/claims/split" | Format-Table
 ```
 
-Expected: the same item ID, with the updated price `19.99`.
-
-### 7. Delete an item — `DELETE /api/bills/{shareCode}/items/{itemId}`
+To restore the original $30/$10 example, unclaim Sally from Takoyaki:
 
 ```powershell
 Invoke-RestMethod `
-  -Uri "http://localhost:8080/api/bills/$code/items/$itemId" `
+  -Uri "$baseUrl/bills/$code/items/$($takoyaki.id)/claims/$($sally.id)" `
+  -Method DELETE
+```
+
+### 5. Set receipt tax and tip
+
+Tax is entered as the **actual receipt amount**. You can supply **either** a custom `tip` amount **or** a `tipPercent`, but not both. Percentage tips are calculated using the pre-tax food subtotal *at the time the charges are updated*.
+
+```powershell
+# Food $40.00; tax $2.00; tip 15% = $6.00
+Invoke-RestMethod `
+  -Uri "$baseUrl/bills/$code/charges" -Method PUT `
+  -ContentType "application/json" `
+  -Body '{"tax":2.00,"tipPercent":15}'
+
+# Alternative: custom tip amount $5.00
+Invoke-RestMethod `
+  -Uri "$baseUrl/bills/$code/charges" -Method PUT `
+  -ContentType "application/json" `
+  -Body '{"tax":2.00,"tip":5.00}'
+
+# Restore the 15% example for the summary test
+Invoke-RestMethod `
+  -Uri "$baseUrl/bills/$code/charges" -Method PUT `
+  -ContentType "application/json" `
+  -Body '{"tax":2.00,"tipPercent":15}'
+```
+
+### 6. Individual and overall bill summary
+
+```powershell
+$summary = Invoke-RestMethod -Uri "$baseUrl/bills/$code/summary"
+$summary | ConvertTo-Json -Depth 10
+$summary.participants | Format-Table name, subtotal, tax, tip, total
+```
+
+With Sally's $30 Ramen and Alex's $10 Takoyaki, the expected results are:
+
+| Participant | Food | Tax | Tip | Total |
+| --- | ---: | ---: | ---: | ---: |
+| Sally | $30.00 | $1.50 | $4.50 | **$36.00** |
+| Alex | $10.00 | $0.50 | $1.50 | **$12.00** |
+| **Overall** | **$40.00** | **$2.00** | **$6.00** | **$48.00** |
+
+The `/summary` response also contains `fullyAssigned`, `unclaimedSubtotal`, `unallocatedTax`, `unallocatedTip`, and `unallocatedTotal`.
+
+### 7. Unclaimed item and reconciliation test
+
+```powershell
+# Remove Alex's claim from Takoyaki ($10)
+Invoke-RestMethod `
+  -Uri "$baseUrl/bills/$code/items/$($takoyaki.id)/claims/$($alex.id)" `
   -Method DELETE
 
-Invoke-RestMethod -Uri "http://localhost:8080/api/bills/$code/items" -Method GET | ConvertTo-Json
+$summary = Invoke-RestMethod -Uri "$baseUrl/bills/$code/summary"
+$summary | Select-Object subtotal, grandTotal, fullyAssigned, `
+  unclaimedSubtotal, unallocatedTax, unallocatedTip, unallocatedTotal
+
+# Assigned totals + unallocated total must match the grand total
+$assignedTotal = ($summary.participants | Measure-Object -Property total -Sum).Sum
+$calculatedTotal = [decimal]$assignedTotal + [decimal]$summary.unallocatedTotal
+Write-Host "Grand total matches: $($calculatedTotal -eq [decimal]$summary.grandTotal)"
 ```
 
-Expected: deletion succeeds with HTTP `204 No Content`; the item no longer appears in the list. PowerShell may display no output for the delete request; this is normal.
+Expected: `fullyAssigned = False`, `unclaimedSubtotal = 10.00`, `unallocatedTax = 0.50`, `unallocatedTip = 1.50`, `unallocatedTotal = 12.00`, and `Grand total matches: True`.
 
-### 8. Optional negative tests
+### 8. Delete a receipt item (separate test)
+
+**Use an unclaimed item** for this test. The current implementation has not yet been hardened to cascade/remove existing claims when deleting a claimed item.
 
 ```powershell
-# Unknown share code: expected HTTP 404
-Invoke-WebRequest -Uri "http://localhost:8080/api/bills/DOESNOTEXIST" -Method GET
-
-# Invalid item price: expected HTTP 400 (replace $code with a valid code)
-Invoke-WebRequest `
-  -Uri "http://localhost:8080/api/bills/$code/items" `
-  -Method POST `
+$temporaryItem = Invoke-RestMethod `
+  -Uri "$baseUrl/bills/$code/items" -Method POST `
   -ContentType "application/json" `
-  -Body '{"name":"Invalid Item","price":-1,"quantity":1}'
+  -Body '{"name":"Temporary Item","price":1.00,"quantity":1}'
+
+Invoke-RestMethod `
+  -Uri "$baseUrl/bills/$code/items/$($temporaryItem.id)" -Method DELETE
+
+Invoke-RestMethod -Uri "$baseUrl/bills/$code/items" | Format-Table
 ```
 
-PowerShell may report non-2xx responses as errors; check the HTTP status code. The invalid-price test assumes the item validation shown in the project implementation is present.
+Expected: HTTP **204 No Content**, and the temporary item is absent from the item list.
 
-## Check H2 database
+### 9. Negative tests
 
-Open [H2 Console](http://localhost:8080/h2-console) while the backend is running.
+- Unknown share code: `GET /api/bills/DOESNOTEXIST` → **404**.
+- Empty guest name → **400**.
+- Negative item price or nonpositive quantity → **400**.
+- A participant claiming the same item twice → **400**.
+- A participant claiming an item in another bill → **400**.
+- Negative tax or tip → **400**.
 
-| Field | Value |
-| --- | --- |
-| JDBC URL | `jdbc:h2:mem:splitbite` |
-| User Name | `sa` |
-| Password | *(leave blank)* |
+PowerShell may display HTTP 4xx responses as exceptions; check the status code rather than treating the exception itself as a successful test result.
 
-Run these queries separately:
+## H2 inspection queries
 
 ```sql
 SELECT * FROM BILL;
 SELECT * FROM BILL_ITEM;
+SELECT * FROM PARTICIPANT;
+SELECT * FROM ITEM_CLAIM;
 ```
 
-To verify the price change, run the queries after **step 6** and before **step 7**. After deletion, the corresponding `BILL_ITEM` record should be gone.
+## Calculation rules
 
-> **Important:** H2 is currently configured as an **in-memory database**. Data is lost when Spring Boot restarts. After any restart, run step 2 again to create a new bill and update `$code`; then add a new item to obtain a fresh `$itemId`.
->
-> These are development APIs; authentication and authorization are not yet implemented. Do not expose the server publicly.
+1. **Item total:** `price × quantity`.
+2. **Shared items:** Equal split among claimants. Allocation works in integer cents; any remaining cents go to claimants in claim-ID order.
+3. **Tax and tip:** Stored as amounts on `Bill`, then proportionally allocated based on each person's assigned food subtotal.
+4. **Unclaimed items:** Their subtotal and corresponding tax/tip remain **unallocated** rather than being charged to someone else.
+5. **Exact reconciliation:** The sum of participant totals **plus** unallocated total should equal `grandTotal`.
+6. **No claims at all:** Tax and tip are unallocated alongside the food total.
 
-## Implemented and planned features
+## Known limitations / remaining work
 
-| Feature | Status |
-| --- | --- |
-| Health endpoint | Implemented |
-| Create bill and generate share code | Implemented |
-| Get bill by share code | Implemented |
-| Add and list receipt items | Implemented |
-| Update and delete receipt items | Implemented in current development flow; verify with tests above |
-| Guest participants and item claims | Planned |
-| Shared items, tax/tip calculation, summaries | Planned |
-| OCR receipt scanning | Optional advanced feature |
+- Frontend pages and Spring Boot ↔ Vue integration still need to be built.
+- Receipt image upload and OCR are **not implemented** (advanced proposal feature).
+- H2 is ephemeral; persistence beyond restarts requires another database or file-backed configuration.
+- No authentication, session-bound participant identity, or creator-only permissions: APIs should **not** be publicly exposed yet.
+- Claim deletion may be requested using another participant's ID; protect this before deployment.
+- Deleting an item with existing claims needs explicit referential-integrity handling.
+- Validation is incomplete; monetary precision, excessively large inputs, malformed JSON, and concurrent claim requests need additional hardening.
+- Share-code generation currently checks for collisions in code but does not enforce a database unique constraint; consider adding it.
+- Percentage-based tip is stored as a computed amount. Changing items afterward does not automatically recalculate the previously selected percentage.
+- Current implementation divides a **whole receipt row** (`price × quantity`) among claimants. Per-unit assignment for items with quantity > 1 would require additional modeling.
+- Automated unit/integration tests, frontend integration, and deployment remain to be completed.
 
-## Git
+## Git workflow
 
-From the repository root:
+From the **repository root**:
 
 ```powershell
-git add .
-git commit -m "Document API test commands in README"
+git status
+git add README.md
+git commit -m "Document completed backend APIs and tests"
 git push origin HEAD
 ```
