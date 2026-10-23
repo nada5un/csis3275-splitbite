@@ -1,0 +1,19 @@
+# Maven
+**/target/
+
+# Eclipse
+**/.classpath
+**/.project
+**/.settings/
+
+# IDE
+.idea/
+.vscode/
+
+# Environment
+.env
+.env.*
+
+# OS
+.DS_Store
+Thumbs.db
