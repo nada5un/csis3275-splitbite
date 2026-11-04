@@ -1,47 +1,36 @@
 <script setup>
-import HelloWorld from './components/HelloWorld.vue'
-import TheWelcome from './components/TheWelcome.vue'
+import { ref } from 'vue'
+import AppIcon from './components/AppIcon.vue'
+import SplitBiteLogo from './components/SplitBiteLogo.vue'
+import BillPreview from './components/BillPreview.vue'
+import HowItWorks from './components/HowItWorks.vue'
+import BillDialog from './components/BillDialog.vue'
+
+const billDialog = ref(null)
 </script>
 
 <template>
-  <header>
-    <img alt="Vue logo" class="logo" src="./assets/logo.svg" width="125" height="125" />
-
-    <div class="wrapper">
-      <HelloWorld msg="You did it!" />
-    </div>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <header class="site-header">
+    <nav class="page-container header-content" aria-label="Main navigation">
+      <SplitBiteLogo />
+      <button class="header-join" type="button" @click="billDialog.open('join')">Join a bill</button>
+    </nav>
   </header>
-
-  <main>
-    <TheWelcome />
+  <main id="main-content" class="page-container">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow">Made for dining out in BC</p>
+        <h1 id="hero-title">Split the bill, <span>not the friendship.</span></h1>
+        <p class="hero-description">Only pay for what you ordered. Share dishes, split tax and tip, and settle up without the math.</p>
+        <div class="hero-actions">
+          <button class="button button-primary" type="button" @click="billDialog.open('create')">Create a Bill <AppIcon name="arrow" /></button>
+          <button class="button button-secondary" type="button" @click="billDialog.open('join')">Join a Bill</button>
+        </div>
+      </div>
+      <div class="bill-stage"><BillPreview /></div>
+    </section>
+    <HowItWorks />
   </main>
+  <BillDialog ref="billDialog" />
 </template>
-
-<style scoped>
-header {
-  line-height: 1.5;
-}
-
-.logo {
-  display: block;
-  margin: 0 auto 2rem;
-}
-
-@media (min-width: 1024px) {
-  header {
-    display: flex;
-    place-items: center;
-    padding-right: calc(var(--section-gap) / 2);
-  }
-
-  .logo {
-    margin: 0 2rem 0 0;
-  }
-
-  header .wrapper {
-    display: flex;
-    place-items: flex-start;
-    flex-wrap: wrap;
-  }
-}
-</style>

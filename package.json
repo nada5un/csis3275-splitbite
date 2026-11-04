@@ -1,0 +1,12 @@
+{
+    "name": "splitbite",
+    "private": true,
+    "scripts": {
+        "dev": "bash ./scripts/dev.sh",
+        "backend": "cd backend && ./mvnw spring-boot:run",
+        "frontend": "cd frontend && npm run dev"
+    },
+    "devDependencies": {
+        "concurrently": "^9.0.1"
+    }
+}
