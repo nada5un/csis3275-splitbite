@@ -176,7 +176,13 @@ h1 span { color: var(--coral); }
 .workspace-card { min-width: 0; padding: 20px; border: 1px solid var(--border); border-radius: 22px; background: white; }
 .workspace-sidebar, .tax-panels { display: grid; gap: 16px; }
 .workspace-continue { width: 100%; min-height: 48px !important; }
-.receipt-title { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 18px; }
+.receipt-title { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 18px; }
+.receipt-add-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.receipt-add-actions .button { white-space: nowrap; }
+@media (max-width: 760px) {
+  .receipt-add-actions { width: 100%; }
+  .receipt-add-actions .button { flex: 1; gap: 8px; }
+}
 .receipt-title p { margin-top: 2px; }
 .empty-receipt { display: flex; align-items: center; justify-content: center; flex-direction: column; min-height: 296px; padding: 32px 20px; border: 1px dashed var(--border); border-radius: 24px; text-align: center; }
 .empty-icon { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 16px; border-radius: 22px; background: var(--peach); color: var(--rust); }

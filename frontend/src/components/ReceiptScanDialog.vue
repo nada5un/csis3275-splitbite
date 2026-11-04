@@ -1,0 +1,841 @@
+<script setup>
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import AppIcon from './AppIcon.vue'
+import { importReceiptItems, validReceiptItem } from '../domain/receipt.js'
+import { money } from '../domain/money.js'
+import { receiptFileError, recognizeReceipt } from '../services/receiptOcr.js'
+
+const props = defineProps({
+  busy: Boolean,
+  save: { type: Function, required: true },
+  afterImport: { type: Function, required: true },
+})
+const emit = defineEmits(['manual', 'saving'])
+const dialog = ref(null),
+  fileInput = ref(null),
+  file = ref(null),
+  preview = ref('')
+const stage = ref('choose'),
+  rows = ref([]),
+  rawText = ref(''),
+  receiptSubtotal = ref(null),
+  error = ref('')
+const status = ref(''),
+  progress = ref(0),
+  savedCount = ref(0),
+  saving = ref(false)
+let controller,
+  version = 0,
+  nextId = 0
+const selected = computed(() => rows.value.filter((row) => row.selected))
+const total = computed(
+  () =>
+    selected.value.reduce(
+      (sum, row) =>
+        sum +
+        Math.round(Number(row.price || 0) * 100) * Number(row.quantity || 0),
+      0,
+    ) / 100,
+)
+const invalid = computed(() =>
+  selected.value.some((row) => !validReceiptItem(row)),
+)
+const subtotalMatches = computed(
+  () =>
+    !invalid.value && Math.round(total.value * 100) === receiptSubtotal.value,
+)
+
+async function open() {
+  error.value = ''
+  dialog.value.showModal()
+  await nextTick()
+  fileInput.value?.focus()
+}
+function cancelScan() {
+  version++
+  controller?.abort()
+  stage.value = 'choose'
+  status.value = ''
+}
+function releasePhoto() {
+  if (preview.value) URL.revokeObjectURL(preview.value)
+  preview.value = ''
+  file.value = null
+}
+function close() {
+  if (props.busy) return
+  cancelScan()
+  dialog.value.close()
+  rows.value = []
+  rawText.value = ''
+  receiptSubtotal.value = null
+  releasePhoto()
+  if (fileInput.value) fileInput.value.value = ''
+}
+function onCancel(event) {
+  event.preventDefault()
+  close()
+}
+function choose(event) {
+  const photo = event.target.files?.[0]
+  if (!photo) return
+  error.value = receiptFileError(photo)
+  if (error.value) {
+    event.target.value = ''
+    return
+  }
+  releasePhoto()
+  file.value = photo
+  preview.value = URL.createObjectURL(photo)
+  rows.value = []
+  rawText.value = ''
+  receiptSubtotal.value = null
+  savedCount.value = 0
+}
+async function scan() {
+  if (!file.value || props.busy || stage.value === 'reading') return
+  error.value = ''
+  controller = new AbortController()
+  const current = ++version
+  stage.value = 'reading'
+  progress.value = 0
+  try {
+    const result = await recognizeReceipt(file.value, {
+      signal: controller.signal,
+      onProgress: (value) => {
+        if (current === version) {
+          status.value = value.label
+          progress.value = value.progress
+        }
+      },
+    })
+    if (current !== version) return
+    rawText.value = result.text
+    receiptSubtotal.value = result.receiptSubtotal
+    rows.value = result.items.map((row) => ({
+      ...row,
+      id: ++nextId,
+    }))
+    stage.value = 'review'
+    if (!rows.value.length)
+      error.value =
+        'No menu items were found. You can add rows below, try a clearer photo, or enter items manually.'
+    await nextTick()
+    dialog.value.querySelector('.scan-review-title')?.focus()
+  } catch (cause) {
+    if (current !== version || cause.name === 'AbortError') return
+    stage.value = 'choose'
+    error.value = /too large|too long/.test(cause.message || '')
+      ? cause.message
+      : 'We couldn’t read this photo. Try a clear, upright photo cropped to the receipt, or add items manually.'
+  }
+}
+async function addRow() {
+  const id = ++nextId
+  rows.value.push({
+    id,
+    name: '',
+    price: '',
+    quantity: 1,
+    selected: true,
+    note: '',
+    source: '',
+  })
+  await nextTick()
+  dialog.value.querySelector(`#scan-name-${id}`)?.focus()
+}
+function removeRow(id) {
+  rows.value = rows.value.filter((row) => row.id !== id)
+}
+function manual() {
+  close()
+  emit('manual')
+}
+function anotherPhoto() {
+  stage.value = 'choose'
+  error.value = ''
+}
+async function save() {
+  if (props.busy || saving.value || !selected.value.length) return
+  error.value = ''
+  if (invalid.value) {
+    error.value =
+      'Check selected rows: enter a name, a valid unit price, and a whole quantity from 1 to 999.'
+    return
+  }
+  saving.value = true
+  emit('saving', true)
+  let count = 0
+  try {
+    await importReceiptItems([...selected.value], props.save, (row) => {
+      removeRow(row.id)
+      count++
+      savedCount.value++
+    })
+    stage.value = 'done'
+  } catch {
+    error.value = `${count ? `${count} item${count === 1 ? '' : 's'} added. ` : ''}We couldn’t finish saving. Check the bill or connection before retrying. Confirmed saved rows have been removed; only the remaining rows will be sent again.`
+  } finally {
+    try {
+      await props.afterImport(count)
+    } finally {
+      saving.value = false
+      emit('saving', false)
+    }
+  }
+}
+onBeforeUnmount(() => {
+  version++
+  controller?.abort()
+  releasePhoto()
+})
+defineExpose({ open })
+</script>
+
+<template>
+  <dialog
+    ref="dialog"
+    class="scan-dialog"
+    aria-labelledby="scan-title"
+    @cancel="onCancel"
+  >
+    <button
+      class="dialog-close"
+      type="button"
+      aria-label="Close receipt scanner"
+      :disabled="busy"
+      @click="close"
+    >
+      <AppIcon name="close" />
+    </button>
+    <div class="scan-heading">
+      <span class="scan-badge"><AppIcon name="scan" /></span>
+      <div>
+        <h2 id="scan-title">Scan your receipt</h2>
+        <p class="muted">A little less typing. You check the details.</p>
+      </div>
+    </div>
+    <template v-if="stage === 'choose' || stage === 'reading'">
+      <div class="scan-upload" :class="{ 'has-photo': preview }">
+        <img v-if="preview" :src="preview" alt="Selected receipt photo" />
+        <template v-else
+          ><AppIcon name="receipt" />
+          <h3>Start with a receipt photo</h3>
+          <p class="muted">
+            Use a clear, upright photo with the whole receipt in view.
+          </p></template
+        >
+        <label
+          class="button button-secondary scan-file-label"
+          :class="{ disabled: stage === 'reading' }"
+        >
+          {{ preview ? 'Choose another photo' : 'Choose photo' }}
+          <input
+            ref="fileInput"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            aria-label="Receipt photo"
+            :disabled="stage === 'reading'"
+            @change="choose"
+          />
+        </label>
+        <p class="muted scan-small">
+          JPG, PNG or WebP · up to 12 MB · English receipts
+        </p>
+      </div>
+      <div
+        v-if="stage === 'reading'"
+        class="scan-progress"
+        role="status"
+        aria-live="polite"
+      >
+        <strong>{{ status }}</strong
+        ><progress
+          :value="progress || undefined"
+          max="100"
+          aria-label="Receipt recognition progress"
+        />
+        <p class="muted scan-small">
+          {{
+            progress ? `${progress}%` : 'Getting ready. This may take a moment.'
+          }}
+        </p>
+      </div>
+      <p class="scan-privacy muted">
+        Your photo is read in this browser. Only items you confirm are added to
+        the bill.
+      </p>
+    </template>
+    <template v-else-if="stage === 'review'">
+      <h3 class="scan-review-title" tabindex="-1">Check your items</h3>
+      <p class="muted scan-review-description">
+        Check every name, quantity and unit price against your receipt. Tax and
+        totals are not menu items.
+      </p>
+      <div
+        v-if="receiptSubtotal !== null"
+        class="scan-total-check"
+        :class="{ matched: subtotalMatches }"
+        role="status"
+      >
+        <AppIcon :name="subtotalMatches ? 'check-circle' : 'warning'" />
+        <div>
+          <strong>{{
+            subtotalMatches ? 'Food totals match' : 'Check the items and prices'
+          }}</strong>
+          <p>
+            Receipt subtotal {{ money(receiptSubtotal / 100) }} · Selected items
+            {{ invalid ? 'Check details' : money(total) }}
+          </p>
+          <p v-if="!subtotalMatches">
+            Some items may be missing, excluded, or read incorrectly. Check
+            against the photo before adding.
+          </p>
+        </div>
+      </div>
+      <p v-else-if="rows.length" class="muted scan-review-description">
+        The receipt subtotal wasn’t detected for comparison. Check for missing
+        items and incorrect prices before adding.
+      </p>
+      <div class="scan-review-layout">
+        <figure class="scan-preview">
+          <img :src="preview" alt="Receipt for checking recognized items" />
+        </figure>
+        <div class="scan-rows">
+          <p v-if="!rows.length" class="muted">
+            No items to review. Add a missing item below.
+          </p>
+          <article
+            v-for="(row, index) in rows"
+            :key="row.id"
+            class="scan-row"
+            :class="{ excluded: !row.selected }"
+          >
+            <div class="scan-row-top">
+              <label class="scan-include"
+                ><input
+                  v-model="row.selected"
+                  type="checkbox"
+                  :aria-label="`Include item ${index + 1}`"
+                  :disabled="busy"
+                />Item {{ index + 1 }}</label
+              ><button
+                class="icon-button"
+                type="button"
+                :aria-label="`Remove item ${index + 1}`"
+                :disabled="busy"
+                @click="removeRow(row.id)"
+              >
+                <AppIcon name="trash" />
+              </button>
+            </div>
+            <label :for="`scan-name-${row.id}`">Item name</label
+            ><input
+              :id="`scan-name-${row.id}`"
+              v-model="row.name"
+              :aria-label="`Item ${index + 1} name`"
+              maxlength="150"
+              :disabled="busy"
+            />
+            <div class="scan-price-row">
+              <div>
+                <label :for="`scan-price-${row.id}`">Unit price ($)</label
+                ><input
+                  :id="`scan-price-${row.id}`"
+                  v-model="row.price"
+                  :aria-label="`Item ${index + 1} unit price`"
+                  type="number"
+                  min="0"
+                  max="999999.99"
+                  step="0.01"
+                  inputmode="decimal"
+                  :disabled="busy"
+                />
+              </div>
+              <div>
+                <label :for="`scan-qty-${row.id}`">Qty</label
+                ><input
+                  :id="`scan-qty-${row.id}`"
+                  v-model="row.quantity"
+                  :aria-label="`Item ${index + 1} quantity`"
+                  type="number"
+                  min="1"
+                  max="999"
+                  step="1"
+                  inputmode="numeric"
+                  :disabled="busy"
+                />
+              </div>
+            </div>
+            <div class="scan-line-total">
+              <span>Line total</span
+              ><strong>{{
+                validReceiptItem(row)
+                  ? money(Number(row.price) * Number(row.quantity))
+                  : 'Check details'
+              }}</strong>
+            </div>
+            <p v-if="row.note" class="scan-row-note">
+              <AppIcon name="warning" />{{ row.note }}
+            </p>
+          </article>
+          <button
+            class="button button-secondary scan-add-row"
+            type="button"
+            :disabled="busy || rows.length >= 100"
+            @click="addRow"
+          >
+            <AppIcon name="plus" />Add missing item
+          </button>
+        </div>
+      </div>
+      <details v-if="rawText" class="scan-raw">
+        <summary>View recognized text</summary>
+        <pre>{{ rawText }}</pre>
+      </details>
+      <div class="scan-import-total">
+        <span>{{ selected.length }} selected · Food subtotal</span
+        ><strong>{{ invalid ? 'Check details' : money(total) }}</strong>
+      </div>
+      <p class="muted scan-small">
+        Set the receipt’s tax and tip separately in Tax &amp; Tip after adding
+        items.
+      </p>
+    </template>
+    <div v-else-if="stage === 'done'" class="scan-done" role="status">
+      <span class="scan-badge"><AppIcon name="check-circle" /></span>
+      <h3>{{ savedCount }} {{ savedCount === 1 ? 'item' : 'items' }} added</h3>
+      <p class="muted">
+        Your receipt items are ready. You can still edit them on the bill.
+      </p>
+    </div>
+    <p v-if="error" class="scan-error" role="alert">{{ error }}</p>
+    <div class="scan-actions">
+      <template v-if="stage === 'reading'"
+        ><button
+          class="button button-secondary"
+          type="button"
+          @click="cancelScan"
+        >
+          Cancel scan
+        </button></template
+      >
+      <template v-else-if="stage === 'choose'"
+        ><button class="button button-secondary" type="button" @click="manual">
+          Enter manually</button
+        ><button
+          class="button button-primary"
+          type="button"
+          :disabled="!file"
+          @click="scan"
+        >
+          <AppIcon name="sparkles" />Read receipt
+        </button></template
+      >
+      <template v-else-if="stage === 'review'"
+        ><button
+          class="button button-secondary"
+          type="button"
+          :disabled="busy"
+          @click="anotherPhoto"
+        >
+          Back to photo</button
+        ><button
+          class="button button-primary"
+          type="button"
+          :disabled="busy || !selected.length || invalid"
+          @click="save"
+        >
+          {{
+            busy
+              ? 'Adding items…'
+              : `Add ${selected.length} selected ${selected.length === 1 ? 'item' : 'items'}`
+          }}
+        </button></template
+      >
+      <button
+        v-else
+        class="button button-primary"
+        type="button"
+        :disabled="busy"
+        @click="close"
+      >
+        Back to bill<AppIcon name="arrow" />
+      </button>
+    </div>
+  </dialog>
+</template>
+
+<style scoped>
+.scan-dialog {
+  width: min(920px, calc(100% - 40px));
+  max-height: calc(100dvh - 40px);
+  padding: 32px;
+  border: 1px solid var(--border);
+  border-radius: 28px;
+  color: var(--ink);
+  background: var(--page-bg);
+  box-shadow: 0 24px 70px #0003;
+}
+.scan-dialog::backdrop {
+  background: #0009;
+}
+.scan-heading {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-right: 30px;
+  margin-bottom: 24px;
+}
+.scan-heading h2 {
+  font-size: 26px;
+  letter-spacing: -0.5px;
+}
+.scan-heading p {
+  margin-top: 6px;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.scan-badge {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 18px;
+  color: var(--rust);
+  background: var(--peach);
+  flex: none;
+}
+.scan-badge svg {
+  width: 26px;
+  height: 26px;
+}
+.scan-upload {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  padding: 32px 24px;
+  border: 2px dashed var(--border);
+  border-radius: 22px;
+  background: white;
+  text-align: center;
+}
+.scan-upload > svg {
+  width: 40px;
+  height: 40px;
+  color: var(--rust);
+}
+.scan-upload h3 {
+  font-size: 22px;
+}
+.scan-upload p {
+  max-width: 400px;
+  line-height: 1.5;
+}
+.scan-upload img {
+  max-width: 100%;
+  max-height: 270px;
+  object-fit: contain;
+  border-radius: 10px;
+}
+.scan-file-label {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+.scan-file-label:focus-within {
+  outline: 3px solid var(--rust);
+  outline-offset: 4px;
+}
+.scan-file-label input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.scan-file-label.disabled {
+  opacity: 0.6;
+}
+.scan-dialog .button {
+  min-height: 50px;
+  padding: 12px 22px;
+  border-radius: 18px;
+  font-size: 16px;
+}
+.scan-small {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.scan-privacy {
+  margin-top: 16px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.scan-progress {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+}
+.scan-progress progress {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--coral);
+}
+.scan-actions {
+  position: sticky;
+  bottom: -32px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin: 24px -32px -32px;
+  padding: 16px 32px;
+  border-top: 1px solid var(--border);
+  background: var(--page-bg);
+  z-index: 2;
+}
+.scan-review-title {
+  font-size: 22px;
+  margin-bottom: 8px;
+}
+.scan-review-title:focus {
+  outline: none;
+}
+.scan-review-description {
+  font-size: 15px;
+  line-height: 1.6;
+  margin-bottom: 20px;
+}
+.scan-total-check {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+  margin: 0 0 20px;
+  padding: 14px 16px;
+  border: 1px solid #e7cc8e;
+  border-radius: 16px;
+  background: #fff4d9;
+  color: #7e510c;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.scan-total-check.matched {
+  background: #edf8f1;
+  border-color: #b6d9c3;
+  color: #226444;
+}
+.scan-total-check p {
+  margin-top: 4px;
+}
+.scan-total-check svg {
+  width: 20px;
+  height: 20px;
+}
+.scan-review-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: 24px;
+  align-items: start;
+}
+.scan-preview {
+  position: sticky;
+  top: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: white;
+}
+.scan-preview img {
+  width: 100%;
+  max-height: 520px;
+  object-fit: contain;
+}
+.scan-rows {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.scan-row {
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: white;
+}
+.scan-row.excluded {
+  background: #f3f2ef;
+}
+.scan-row-top,
+.scan-line-total,
+.scan-import-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.scan-row-top {
+  margin-bottom: 12px;
+}
+.scan-include {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.scan-include input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--coral);
+}
+.scan-row > label,
+.scan-price-row label {
+  display: block;
+  margin-bottom: 7px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.scan-row > input,
+.scan-price-row input {
+  width: 100%;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid #ddd;
+  border-radius: 12px;
+  background: white;
+  font-size: 16px;
+  color: var(--ink);
+}
+.scan-price-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px;
+  gap: 12px;
+  margin-top: 14px;
+}
+.scan-line-total {
+  padding-top: 14px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.scan-line-total strong {
+  color: var(--ink);
+}
+.scan-row-note {
+  display: flex;
+  align-items: start;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #8a5608;
+}
+.scan-row-note svg {
+  width: 16px;
+  height: 16px;
+}
+.scan-add-row {
+  width: 100%;
+}
+.scan-raw {
+  margin-top: 20px;
+  font-size: 14px;
+}
+.scan-raw summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.scan-raw pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 200px;
+  overflow: auto;
+  padding: 16px;
+  border-radius: 14px;
+  background: white;
+}
+.scan-import-total {
+  margin: 20px 0 10px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--peach);
+  font-size: 15px;
+}
+.scan-import-total strong {
+  white-space: nowrap;
+  font-size: 20px;
+}
+.scan-error {
+  margin-top: 18px;
+  padding: 14px;
+  border: 1px solid #edc6bb;
+  border-radius: 14px;
+  background: #fff3ee;
+  color: #a32c19;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.scan-done {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 16px;
+  padding: 36px 12px;
+}
+.scan-done h3 {
+  font-size: 26px;
+}
+.scan-done p {
+  max-width: 380px;
+  line-height: 1.6;
+}
+@media (max-width: 760px) {
+  .scan-dialog {
+    width: calc(100% - 24px);
+    max-height: calc(100dvh - 24px);
+    padding: 22px 18px;
+    border-radius: 22px;
+  }
+  .scan-heading {
+    gap: 12px;
+    align-items: start;
+  }
+  .scan-heading h2 {
+    font-size: 22px;
+  }
+  .scan-heading p {
+    font-size: 14px;
+  }
+  .scan-heading > .scan-badge {
+    display: none;
+  }
+  .scan-upload {
+    padding: 24px 14px;
+  }
+  .scan-upload h3 {
+    font-size: 19px;
+  }
+  .scan-review-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .scan-preview {
+    position: static;
+  }
+  .scan-preview img {
+    max-height: 180px;
+  }
+  .scan-actions {
+    flex-direction: column-reverse;
+    bottom: -22px;
+    margin: 24px -18px -22px;
+    padding: 14px 18px;
+  }
+  .scan-actions .button {
+    width: 100%;
+  }
+  .scan-row {
+    padding: 14px;
+  }
+  .scan-import-total {
+    font-size: 13px;
+  }
+}
+</style>

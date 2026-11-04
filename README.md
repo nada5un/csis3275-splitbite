@@ -4,13 +4,13 @@
 
 SplitBite is a web-based restaurant bill-splitting application designed initially for British Columbia, Canada. A bill creator enters receipt items and shares a code; guests join by name, claim the food they ordered, split shared dishes, and view itemized amounts including tax and tip. No account, app download, or payment processing is required.
 
-**Current progress:** The core backend APIs for user stories 1–12 have been implemented and manually tested during development. The Vue frontend is not yet connected, and receipt OCR is a planned advanced feature. The descriptions below reflect the code developed in this project conversation; review against the latest local source before publishing or deploying.
+**Current progress:** The core backend APIs and Vue frontend for user stories 1–12 are connected. Receipt OCR (advanced story 13) now runs in the browser, with photo selection, editable review, and selected-item import through the existing API. See [the frontend guide](frontend/README.md) for current screens, OCR limitations, and verification. Backend source files were not changed for these frontend additions.
 
 ## Technology stack
 
 - **Backend:** Java 25, Spring Boot, Maven, Spring Web, Spring Data JPA, Validation
 - **Database:** H2 (in-memory for development)
-- **Frontend:** Vue 3 + Vite (initial scaffold; integration pending)
+- **Frontend:** Vue 3 + Vue Router + Vite, Tesseract.js for local receipt OCR
 - **Development:** Eclipse, VS Code, Windows PowerShell
 
 ## Project structure
@@ -33,7 +33,7 @@ csis3275-splitbite/
 │       │   ├── repository/           # JPA repositories
 │       │   └── service/              # Business logic and summary calculations
 │       └── resources/application.properties
-└── frontend/                        # Vue 3 + Vite scaffold
+└── frontend/                        # Vue 3 app, API integration and receipt OCR
 ```
 
 ## Running locally
@@ -42,7 +42,7 @@ csis3275-splitbite/
 2. Use a JDK compatible with the project's `pom.xml` (currently **Java 25**).
 3. Run the application's main class (`BackendApplication.java`) as **Spring Boot App**.
 4. Check `http://localhost:8080/api/health` for `{"status":"UP","application":"SplitBite"}`.
-5. Optional frontend scaffold: from `frontend/`, run `npm install` and `npm run dev`. This does **not** yet provide the complete bill-splitting UI.
+5. Using Node 22.18+ (22.x) or Node 24.12+, run `npm ci` and `npm run dev` from `frontend/`. Vite forwards `/api` to the running backend. Open its printed Local URL. `npm test` and `npm run build` run frontend checks and create the production build.
 
 ### Local database
 
@@ -305,17 +305,16 @@ SELECT * FROM ITEM_CLAIM;
 
 ## Known limitations / remaining work
 
-- Frontend pages and Spring Boot ↔ Vue integration still need to be built.
-- Receipt image upload and OCR are **not implemented** (advanced proposal feature).
+- Receipt OCR supports English JPG/PNG/WebP photos with mandatory user review. Unusual receipt layouts may need manual corrections; see the frontend guide for limits.
 - H2 is ephemeral; persistence beyond restarts requires another database or file-backed configuration.
 - No authentication, session-bound participant identity, or creator-only permissions: APIs should **not** be publicly exposed yet.
 - Claim deletion may be requested using another participant's ID; protect this before deployment.
-- Deleting an item with existing claims needs explicit referential-integrity handling.
+- The frontend removes claims before deleting an item and attempts recovery on failure. Atomic deletion still requires backend transaction handling.
 - Validation is incomplete; monetary precision, excessively large inputs, malformed JSON, and concurrent claim requests need additional hardening.
 - Share-code generation currently checks for collisions in code but does not enforce a database unique constraint; consider adding it.
-- Percentage-based tip is stored as a computed amount. Changing items afterward does not automatically recalculate the previously selected percentage.
+- Percentage-based tip is stored as a computed amount. This frontend remembers the selected mode and reapplies it after item changes; other API clients must do the same or the backend must store the mode.
 - Current implementation divides a **whole receipt row** (`price × quantity`) among claimants. Per-unit assignment for items with quantity > 1 would require additional modeling.
-- Automated unit/integration tests, frontend integration, and deployment remain to be completed.
+- The frontend has 32 automated tests plus browser checks, including the supplied photographed receipt. Backend automated integration tests and deployment remain separate work.
 
 ## Git workflow
 

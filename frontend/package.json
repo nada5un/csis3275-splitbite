@@ -4,13 +4,17 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node scripts/prepare-ocr.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/prepare-ocr.mjs",
     "build": "vite build",
+    "prepreview": "node scripts/prepare-ocr.mjs",
     "preview": "vite preview",
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "axios": "^1.20.0",
+    "tesseract.js": "^7.0.0",
     "vue": "^3.5.42",
     "vue-router": "^4.6.4"
   },

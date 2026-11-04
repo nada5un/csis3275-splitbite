@@ -41,6 +41,7 @@ A newly created bill goes directly to Items. A creator enters their name when fi
 ## Implemented behavior
 
 - **Items:** empty receipt, item count, Add Item / Add first item, name and unit-price validation, quantity controls, line total, Save & add another, editing, deletion confirmation, success messages, and recalculated totals. Continue is disabled until an item exists.
+- **Scan receipt:** choose an English receipt photo, run local OCR, review/edit the detected name, unit price, and quantity, exclude/remove rows, add missing rows, and save selected items. Photos are never automatically added to the bill.
 - **Sharing:** copy the code or a join link. Copy failures show a message instead of claiming success.
 - **Join Bill:** screenshot-based desktop and mobile form, six-character code and name validation, uppercase/space normalization including pasted codes, sample-code shortcut, pending state, and inline server errors. Live joins load the bill before registering a participant. Rejoining with the same name reuses this browser's saved participant only after the server confirms its ID and name. Leaving the form cancels its pending request. Unknown codes never fall back to a demo.
 - **Tax & Tip:** enter the receipt's tax amount, choose 10/15/18/20% of the pre-tax subtotal, or enter a custom amount. The live preview updates immediately. Changes save on Continue or a tab/route change; failed saves keep the draft and stop navigation.
@@ -72,13 +73,29 @@ The backend stores tax and tip **amounts**, not the chosen tip mode. The browser
 
 The existing item-delete endpoint does not cascade claims. The frontend removes the item's claims through the existing unclaim endpoints before deleting the line. If the delete sequence fails, it attempts to restore removed claims and refreshes the bill. These calls are separate requests; atomic deletion would require a backend transaction, which is outside this frontend-only change.
 
+## Receipt scanning
+
+Open **Items → Scan receipt → Choose photo → Read receipt**. Review the results alongside the original photo, then choose **Add selected items**. Set tax and tip separately in their existing tab. The scanner appends items to the current bill; it does not replace existing items or claims.
+
+- Supports JPG, PNG, and WebP images up to 12 MB and 40 megapixels. HEIC and PDF must first be converted to a supported image. English recognition only.
+- Tesseract.js 7, its WebAssembly runtime, and the English model are served from this app. No OCR account, API key, external OCR service, or backend changes are required. The photo and recognized text stay in browser memory while the dialog is open. Only confirmed menu data is sent to the existing item endpoint for live bills.
+- The English model is the integerized `tessdata_best` model distributed by Tesseract.js. The first pass uses automatic page layout instead of forcing the entire photo into one text block. When the read cannot be reconciled with a printed food subtotal, a second pass balances the local paper brightness and reads it as a text block. Word coordinates also reconstruct rows whose names and prices were separated into OCR columns. The app selects an actual read; it never invents a price to force totals to match.
+- `predev`, `prebuild`, and `prepreview` copy the locked npm worker and LSTM engine variants to ignored `public/ocr/runtime/`. The English model and license are included under `public/ocr/`; production builds include these assets. The OCR library loads only when scanning starts. First use transfers several megabytes and may take longer on mobile.
+- Candidate extraction is heuristic. It tolerates receipt-edge noise after prices and skips recognized subtotal (including `SUB-TOTAL`), tax, tip, and payment lines; unknown layouts may still produce missed or incorrect rows. Every result needs review. For detected quantities, exact divisible line totals become unit prices. Non-divisible totals stay as one item with a review note, avoiding silent rounding or double multiplication. Duplicate receipt rows are retained because they may represent separate orders. The review compares selected food with the printed subtotal when available and highlights mismatches. Matching totals are a consistency check, not proof that every name or amount was recognized correctly.
+- Cancel stops the scan UI and cleans up the worker (after initialization finishes if it was still loading). A two-minute timeout and image errors offer retry/manual entry. An empty result still allows adding missing rows; **Back to photo → Enter manually** opens the existing item form.
+- Selected rows save sequentially through the existing item API. Confirmed successes disappear from the review, so a retry only resends remaining rows. The API has no bulk transaction or idempotency key: if a response is lost after a server write, check the bill before retrying. Existing percentage tips are recalculated once after the batch.
+
+Browser checks include a generated English test receipt and the supplied photographed sushi receipt. Recognition accuracy on other crumpled, blurry, handwritten, or unusual receipts still requires review.
+
 ## Verification
 
-- Production build and 17 automated tests pass (`npm test`): five money tests, four deletion/recovery tests, and eight join tests. Join tests cover normalization, validation before network calls, bill lookup before participant creation, unknown codes, verified participant reuse, stale identities, cancellation signals, and participant-create failures. Money tests cover odd-cent item sharing, proportional unallocated charges, zero-food charges, large allocation products, and reconciliation across multiple share counts. Deletion tests cover request order, restoring claims after failure, partial unclaim failure, and reporting failed recovery.
+- Production build and 32 automated tests pass (`npm test`): five money tests, four deletion/recovery tests, eight join tests, and 15 receipt tests. Receipt tests cover metadata exclusion, quantity/line-total preservation, non-divisible quantities, digit corrections, duplicates, malformed/negative amounts, review validation, partial save/retry, file restrictions, trailing border noise, spatial column pairing, selecting reads using printed subtotals, avoiding fabricated price corrections, zero subtotals, and lighting normalization. Join tests cover normalization, validation before network calls, bill lookup before participant creation, unknown codes, verified participant reuse, stale identities, cancellation signals, and participant-create failures. Money tests cover odd-cent item sharing, proportional unallocated charges, zero-food charges, large allocation products, and reconciliation across multiple share counts. Deletion tests cover request order, restoring claims after failure, partial unclaim failure, and reporting failed recovery.
 - All five bill screens were checked at 320, 390, 768, and 1171px: no page-level horizontal overflow and no browser warnings/errors in the demo.
 - Browser checks cover item quantity/line totals, Save & add another with focus reset, item edit, deletion/cancel, custom and percentage charges, save-on-navigation, filters, shared claim/unclaim, personal-summary copy, all-claimed totals, and persistence on refresh.
 - An unchanged copy of the existing Spring Boot backend was compiled and run in a temporary directory for live API checks. Two separate browser origins joined the same bill as Tom and Alex, shared an item, and reconciled $7.76 + $43.94 = $51.70. Live item edit and deletion of an item shared by both people also passed. The one-person partially assigned case matches the screenshots: Tom $15.51, unallocated $36.19.
 - Join-page browser checks used a separate temporary backend and browser origin: empty fields, lowercase and spaced-code paste, unknown-code errors, shared-link prefill, live participant creation, Claim/My split, refresh, and rejoining without a duplicate participant. A $12 food claim correctly produced a $13.80 personal total at 15% tip. Sample joining preserved an existing claim across rejoining. Responsive checks cover 320, 390, 768, and 1440px.
+- OCR browser checks used a separate origin to preserve the user's current demo. A test receipt produced four correct candidates totaling $45.50, including two Gyoza at $8 each, excluding its GST, tip, and total. Editing, excluding, removing and adding rows saved exactly three selected rows for $33; the sample subtotal became $121.94 with an 18% tip of $21.95. Cancellation/retry, blank-image guidance, manual entry, and 320/390/768/1440px layouts were checked.
+- The supplied Tsuki Sushi Bar photo now yields seven receipt rows totaling $78.50: $23, $15, $6, 3 × $6, $5, $6 and $5.50. None of its subtotal, GST/PST, total-due, or per-person footer lines becomes food. Changing the $15 row to $45 shows a $108.50-vs-$78.50 mismatch. Saving the seven rows to the separate demo produced a $167.44 subtotal and $30.14 tip at its existing 18% preference.
 
 ## Main implementation files
 
@@ -88,6 +105,11 @@ The existing item-delete endpoint does not cascade claims. The frontend removes 
 - `src/services/workspace.js`: existing API adapter and local demo.
 - `src/domain/money.js`: cent allocation for the demo.
 - `src/domain/joinBill.js`: code normalization, validation, and verified live joining.
+- `src/components/ReceiptScanDialog.vue`: photo, progress, review, and import UI.
+- `src/services/receiptOcr.js`: local OCR, image sizing, timeout and cancellation.
+- `src/domain/receipt.js`: candidate extraction, validation and sequential import.
+- `src/domain/receiptImage.js`: local lighting normalization for the alternate read.
+- `scripts/prepare-ocr.mjs`: self-hosted worker/runtime preparation.
 - `src/state/session.js`: browser participant identity and local persistence.
 - `src/views/CreateBillView.vue`, `JoinBillView.vue`: entry pages.
 - `src/router/index.js`: routes and page titles.

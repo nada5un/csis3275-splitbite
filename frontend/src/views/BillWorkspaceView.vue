@@ -15,6 +15,7 @@ import {
 } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import ItemDialog from '../components/ItemDialog.vue'
+import ReceiptScanDialog from '../components/ReceiptScanDialog.vue'
 import ShareCodeCard from '../components/ShareCodeCard.vue'
 import TotalsCard from '../components/TotalsCard.vue'
 import { cents, money } from '../domain/money'
@@ -53,6 +54,7 @@ const data = shallowRef(null),
   error = ref(''),
   toast = ref(null)
 const itemDialog = ref(null),
+  receiptDialog = ref(null),
   deleteDialog = ref(null),
   deleting = ref(null)
 const name = ref(''),
@@ -219,6 +221,23 @@ async function submitItem(item, another) {
       itemDialog.value.saved(another)
     }
   }
+}
+function saveScannedItem(item) {
+  return saveItem(code.value, isDemo.value, item)
+}
+function receiptSaving(value) {
+  busy.value = value
+}
+async function receiptImported(count) {
+  if (!count) return
+  const previousPercent = percent.value
+  await refresh(true)
+  if (!error.value) await reprice(previousPercent)
+  notify(`Added ${count} receipt ${count === 1 ? 'item' : 'items'}`)
+}
+async function enterManually() {
+  await nextTick()
+  itemDialog.value.open()
 }
 function askDelete(item) {
   deleting.value = item
@@ -411,14 +430,24 @@ onBeforeUnmount(() => {
                 {{ items.length }} {{ items.length === 1 ? 'item' : 'items' }}
               </p>
             </div>
-            <button
-              class="button button-primary"
-              type="button"
-              :disabled="busy"
-              @click="itemDialog.open()"
-            >
-              <AppIcon name="plus" />Add Item
-            </button>
+            <div class="receipt-add-actions">
+              <button
+                class="button button-secondary"
+                type="button"
+                :disabled="busy"
+                @click="receiptDialog.open()"
+              >
+                <AppIcon name="scan" />Scan receipt
+              </button>
+              <button
+                class="button button-primary"
+                type="button"
+                :disabled="busy"
+                @click="itemDialog.open()"
+              >
+                <AppIcon name="plus" />Add Item
+              </button>
+            </div>
           </div>
           <div v-if="!items.length" class="empty-receipt">
             <span class="empty-icon"><AppIcon name="receipt" /></span>
@@ -902,6 +931,16 @@ onBeforeUnmount(() => {
     </template>
   </template>
   <ItemDialog ref="itemDialog" :busy="busy" @save="submitItem" />
+  <ReceiptScanDialog
+    v-if="section === 'items'"
+    :key="code"
+    ref="receiptDialog"
+    :busy="busy"
+    :save="saveScannedItem"
+    :after-import="receiptImported"
+    @saving="receiptSaving"
+    @manual="enterManually"
+  />
   <dialog
     ref="deleteDialog"
     class="bill-dialog"
