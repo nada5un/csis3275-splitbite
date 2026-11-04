@@ -3,9 +3,7 @@ import AppIcon from './AppIcon.vue'
 const props = defineProps({ code: String, demo: Boolean })
 const emit = defineEmits(['notice'])
 async function copy(link) {
-  const target = props.demo
-    ? `${import.meta.env.BASE_URL}demo/claim`
-    : `${import.meta.env.BASE_URL}join/${props.code}`
+  const target = `${import.meta.env.BASE_URL}join/${props.code}`
   try {
     await navigator.clipboard.writeText(
       link ? new URL(target, location.origin).href : props.code,

@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { SAMPLE_SHARE_CODE } from '../domain/joinBill.js'
 import { deleteReceiptItem } from './deleteReceiptItem.js'
 import { cents, summarize } from '../domain/money'
 import { readSaved, save } from '../state/session'
@@ -46,7 +47,7 @@ function seed() {
     bill: {
       id: 0,
       name: 'Dinner at Jinya',
-      shareCode: 'A7K92B',
+      shareCode: SAMPLE_SHARE_CODE,
       tax: 5.95,
       tip: 16.01,
     },
@@ -68,6 +69,27 @@ function updateDemo(change) {
   save(demoKey, data)
   return data
 }
+export function joinSampleBill(name) {
+  const cleanName = name.trim()
+  if (!cleanName) throw new Error('A participant name is required')
+  let participant
+  const data = updateDemo((data) => {
+    // Sample names are reusable so trying the demo does not create duplicate guests.
+    participant = data.participants.find(
+      (person) =>
+        person.name.toLocaleLowerCase() === cleanName.toLocaleLowerCase(),
+    )
+    if (!participant) {
+      participant = {
+        id: Math.max(0, ...data.participants.map((person) => person.id)) + 1,
+        name: cleanName,
+      }
+      data.participants.push(participant)
+    }
+  })
+  return { bill: data.bill, participant }
+}
+
 export function preference(code, bill, items) {
   const saved = readSaved(`splitbite-charges:${code}`)
   if (saved) return saved

@@ -1,6 +1,6 @@
 # SplitBite frontend
 
-Vue 3 + Vue Router implementation of the supplied landing, create, and bill-workspace screenshots. Includes the original `utensils-crossed.svg` logo and animated green wordmark. Backend source files are unchanged.
+Vue 3 + Vue Router implementation of the supplied landing, create, join, and bill-workspace screenshots. Includes the original `utensils-crossed.svg` logo and animated green wordmark. Backend source files are unchanged.
 
 ## Run
 
@@ -36,14 +36,15 @@ Build output is in `dist/`. On production hosting, serve `index.html` for fronte
 | `/bill/:shareCode/overview` | Everyone's totals and unallocated amounts |
 | `/demo/items` (and the other section names) | Editable local sample without Spring Boot |
 
-A newly created bill goes directly to Items. A creator enters their name when first opening Claim or My split. Joining through the landing dialog or a share link goes directly to Claim. Participant identity is remembered per bill in this browser and checked against the server's participant list when loading.
+A newly created bill goes directly to Items. A creator enters their name when first opening Claim or My split. Both landing-page Join links open the standalone Join Bill page. Share links prefill its code; `/join?code=A7K92B` also works. A successful join goes directly to Claim. Participant identity is remembered per bill in this browser and checked against the server's participant list when loading and rejoining.
 
 ## Implemented behavior
 
 - **Items:** empty receipt, item count, Add Item / Add first item, name and unit-price validation, quantity controls, line total, Save & add another, editing, deletion confirmation, success messages, and recalculated totals. Continue is disabled until an item exists.
 - **Sharing:** copy the code or a join link. Copy failures show a message instead of claiming success.
+- **Join Bill:** screenshot-based desktop and mobile form, six-character code and name validation, uppercase/space normalization including pasted codes, sample-code shortcut, pending state, and inline server errors. Live joins load the bill before registering a participant. Rejoining with the same name reuses this browser's saved participant only after the server confirms its ID and name. Leaving the form cancels its pending request. Unknown codes never fall back to a demo.
 - **Tax & Tip:** enter the receipt's tax amount, choose 10/15/18/20% of the pre-tax subtotal, or enter a custom amount. The live preview updates immediately. Changes save on Continue or a tab/route change; failed saves keep the draft and stop navigation.
-- **Claim:** join by name if needed, select/unselect food, share an item with existing claimants, All/Mine/Unclaimed filters, assignment progress, owner avatars, and personal subtotal.
+- **Claim:** join by name if needed, select/unselect food, share an item with existing claimants, All/Mine/Unclaimed filters, assignment progress, owner avatars, and a sticky personal-subtotal/summary bar.
 - **My split:** food portions, proportional tax and tip, CAD total, copyable text, and links back to selection or Everyone.
 - **Overview:** participant breakdowns, unclaimed-food warning or all-claimed confirmation, assigned/unallocated totals, and cent reconciliation.
 - **Refresh:** live bills refresh every 10 seconds while the tab is visible and no form is being edited. A manual Refresh bill action is also available. The current API is used without adding a websocket service.
@@ -61,7 +62,7 @@ Load a sample bill starts a fresh local “Dinner at Jinya” with Sally, Alex, 
 | Tom | $7.47 |
 | **Grand total** | **$110.90** |
 
-The sample code `A7K92B` is labelled as a demo. Sample changes stay in this browser, survive refresh when browser storage is available, and never create or join a live backend bill. Sample links open the local demo; they do not synchronize demo changes between devices. Loading the sample again resets it.
+The sample code `A7K92B` is labelled as a demo. Enter it on Join Bill with any name, or use the sample-code shortcut. Joining the sample preserves its existing items and claims; an existing sample name is reused, while a new name adds a participant. Sample changes stay in this browser, survive refresh when browser storage is available, and never create or join a live backend bill. Sample share links open `/join/A7K92B`; they do not synchronize demo changes between devices. The separate Load a sample bill action on Create resets the demo.
 
 ## Existing backend integration
 
@@ -73,10 +74,11 @@ The existing item-delete endpoint does not cascade claims. The frontend removes 
 
 ## Verification
 
-- Production build and nine automated tests pass (`npm test`): five money tests and four deletion/recovery tests. Money tests cover odd-cent item sharing, proportional unallocated charges, zero-food charges, large allocation products, and reconciliation across multiple share counts. Deletion tests cover request order, restoring claims after failure, partial unclaim failure, and reporting failed recovery.
+- Production build and 17 automated tests pass (`npm test`): five money tests, four deletion/recovery tests, and eight join tests. Join tests cover normalization, validation before network calls, bill lookup before participant creation, unknown codes, verified participant reuse, stale identities, cancellation signals, and participant-create failures. Money tests cover odd-cent item sharing, proportional unallocated charges, zero-food charges, large allocation products, and reconciliation across multiple share counts. Deletion tests cover request order, restoring claims after failure, partial unclaim failure, and reporting failed recovery.
 - All five bill screens were checked at 320, 390, 768, and 1171px: no page-level horizontal overflow and no browser warnings/errors in the demo.
 - Browser checks cover item quantity/line totals, Save & add another with focus reset, item edit, deletion/cancel, custom and percentage charges, save-on-navigation, filters, shared claim/unclaim, personal-summary copy, all-claimed totals, and persistence on refresh.
 - An unchanged copy of the existing Spring Boot backend was compiled and run in a temporary directory for live API checks. Two separate browser origins joined the same bill as Tom and Alex, shared an item, and reconciled $7.76 + $43.94 = $51.70. Live item edit and deletion of an item shared by both people also passed. The one-person partially assigned case matches the screenshots: Tom $15.51, unallocated $36.19.
+- Join-page browser checks used a separate temporary backend and browser origin: empty fields, lowercase and spaced-code paste, unknown-code errors, shared-link prefill, live participant creation, Claim/My split, refresh, and rejoining without a duplicate participant. A $12 food claim correctly produced a $13.80 personal total at 15% tip. Sample joining preserved an existing claim across rejoining. Responsive checks cover 320, 390, 768, and 1440px.
 
 ## Main implementation files
 
@@ -85,6 +87,7 @@ The existing item-delete endpoint does not cascade claims. The frontend removes 
 - `src/components/ShareCodeCard.vue`, `TotalsCard.vue`: reusable sidebar cards.
 - `src/services/workspace.js`: existing API adapter and local demo.
 - `src/domain/money.js`: cent allocation for the demo.
+- `src/domain/joinBill.js`: code normalization, validation, and verified live joining.
 - `src/state/session.js`: browser participant identity and local persistence.
 - `src/views/CreateBillView.vue`, `JoinBillView.vue`: entry pages.
 - `src/router/index.js`: routes and page titles.

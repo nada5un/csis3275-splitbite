@@ -1,4 +1,6 @@
 import axios from 'axios'
+import { joinExistingBill, normalizeShareCode } from '../domain/joinBill.js'
+import { readSaved } from '../state/session.js'
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
@@ -10,18 +12,20 @@ export async function createBill(name) {
   return data
 }
 
-export async function joinBill(shareCode, name) {
-  const code = encodeURIComponent(shareCode.trim().toUpperCase())
-  // Look up the actual bill before adding a participant to it.
-  const { data: bill } = await api.get(`/bills/${code}`)
-  const { data: participant } = await api.post(`/bills/${code}/participants`, { name: name.trim() })
-  return { bill, participant }
+export async function joinBill(shareCode, name, { signal } = {}) {
+  const code = normalizeShareCode(shareCode)
+  return joinExistingBill(api, code, name, {
+    remembered: readSaved(`splitbite-person:${code}`),
+    signal,
+  })
 }
 
 export function billErrorMessage(error) {
   if (error.userMessage) return error.userMessage
-  if (error.response?.status === 404) return 'We couldn’t find that bill. Check the six-character code and try again.'
+  if (error.response?.status === 404)
+    return 'We couldn’t find that bill. Check the six-character code and try again.'
   if (error.response?.status === 400) return 'Check your details and try again.'
-  if (!error.response) return 'We couldn’t reach SplitBite. Please check your connection and make sure the server is running.'
+  if (!error.response)
+    return 'We couldn’t reach SplitBite. Please check your connection and make sure the server is running.'
   return 'Something went wrong. Please try again in a moment.'
 }
