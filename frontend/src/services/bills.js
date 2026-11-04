@@ -19,6 +19,7 @@ export async function joinBill(shareCode, name) {
 }
 
 export function billErrorMessage(error) {
+  if (error.userMessage) return error.userMessage
   if (error.response?.status === 404) return 'We couldn’t find that bill. Check the six-character code and try again.'
   if (error.response?.status === 400) return 'Check your details and try again.'
   if (!error.response) return 'We couldn’t reach SplitBite. Please check your connection and make sure the server is running.'

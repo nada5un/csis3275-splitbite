@@ -1,12 +1,15 @@
 <script setup>
-import { ref } from 'vue'
-import AppIcon from './components/AppIcon.vue'
+import { nextTick, ref, watch } from 'vue'
+import { RouterView, useRoute } from 'vue-router'
 import SplitBiteLogo from './components/SplitBiteLogo.vue'
-import BillPreview from './components/BillPreview.vue'
-import HowItWorks from './components/HowItWorks.vue'
 import BillDialog from './components/BillDialog.vue'
-
+import { activeParticipant } from './state/session'
 const billDialog = ref(null)
+const route = useRoute()
+watch(() => route.path, async () => {
+  await nextTick()
+  document.querySelector('main h1')?.focus({ preventScroll: true })
+})
 </script>
 
 <template>
@@ -14,23 +17,14 @@ const billDialog = ref(null)
   <header class="site-header">
     <nav class="page-container header-content" aria-label="Main navigation">
       <SplitBiteLogo />
-      <button class="header-join" type="button" @click="billDialog.open('join')">Join a bill</button>
+      <div v-if="['bill', 'demo'].includes(route.name) && activeParticipant" class="header-person"><span>You're {{ activeParticipant.name }}</span><span class="avatar" :style="{ background: activeParticipant.avatarColor }">{{ activeParticipant.name.charAt(0).toUpperCase() }}</span></div>
+      <button v-if="route.name === 'home'" class="header-join" type="button" @click="billDialog.open('join')">Join a bill</button>
     </nav>
   </header>
-  <main id="main-content" class="page-container">
-    <section class="hero" aria-labelledby="hero-title">
-      <div class="hero-copy">
-        <p class="eyebrow">Made for dining out in BC</p>
-        <h1 id="hero-title">Split the bill, <span>not the friendship.</span></h1>
-        <p class="hero-description">Only pay for what you ordered. Share dishes, split tax and tip, and settle up without the math.</p>
-        <div class="hero-actions">
-          <button class="button button-primary" type="button" @click="billDialog.open('create')">Create a Bill <AppIcon name="arrow" /></button>
-          <button class="button button-secondary" type="button" @click="billDialog.open('join')">Join a Bill</button>
-        </div>
-      </div>
-      <div class="bill-stage"><BillPreview /></div>
-    </section>
-    <HowItWorks />
+  <main id="main-content" :class="route.name === 'home' ? 'page-container' : 'create-main'">
+    <RouterView v-slot="{ Component }">
+      <component :is="Component" v-on="route.name === 'home' ? { join: () => billDialog.open('join') } : {}" />
+    </RouterView>
   </main>
   <BillDialog ref="billDialog" />
 </template>
