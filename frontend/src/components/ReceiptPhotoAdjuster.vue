@@ -239,6 +239,46 @@ onBeforeUnmount(() => {
   padding: 10px 16px;
   font-size: 14px;
 }
+@media (max-width: 1023px) {
+  .photo-adjust {
+    gap: 12px;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .photo-adjust h3 {
+    font-size: 18px;
+    letter-spacing: normal;
+  }
+  .corner-buttons button {
+    min-height: 44px;
+    padding: 8px 12px;
+    border-radius: 18px;
+    font-size: 14px;
+  }
+  .corner-hint {
+    font-size: 12px;
+  }
+  .photo-corners img {
+    border-radius: 14px;
+  }
+  .dark-screen {
+    gap: 8px;
+    font-size: 14px;
+  }
+  .dark-screen input {
+    width: 18px;
+    height: 18px;
+  }
+  .adjust-actions {
+    margin-top: 4px;
+  }
+  .adjust-actions .button {
+    min-height: 46px;
+    padding: 12px;
+    border-radius: 18px;
+    font-size: 14px;
+  }
+}
 @media (max-width: 500px) {
   .corner-buttons {
     display: grid;

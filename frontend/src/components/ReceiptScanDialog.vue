@@ -15,6 +15,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['manual', 'saving'])
 const dialog = ref(null),
+  scanTitle = ref(null),
   fileInput = ref(null),
   file = ref(null),
   originalFile = ref(null),
@@ -83,7 +84,7 @@ async function open() {
   error.value = ''
   dialog.value.showModal()
   await nextTick()
-  fileInput.value?.focus()
+  scanTitle.value?.focus()
 }
 function cancelScan() {
   version++
@@ -272,7 +273,7 @@ defineExpose({ open })
     <div class="scan-heading">
       <span class="scan-badge"><AppIcon name="scan" /></span>
       <div>
-        <h2 id="scan-title">Scan your receipt</h2>
+        <h2 id="scan-title" ref="scanTitle" tabindex="-1">Scan your receipt</h2>
         <p class="muted">A little less typing. You check the details.</p>
       </div>
     </div>
@@ -648,6 +649,9 @@ defineExpose({ open })
   font-size: 26px;
   letter-spacing: -0.5px;
 }
+.scan-heading h2:focus {
+  outline: none;
+}
 .scan-heading p {
   margin-top: 6px;
   font-size: 16px;
@@ -700,9 +704,12 @@ defineExpose({ open })
   overflow: hidden;
   cursor: pointer;
 }
-.scan-file-label:focus-within {
-  outline: 3px solid var(--rust);
-  outline-offset: 4px;
+.scan-file-label:has(input:focus-visible) {
+  border-color: var(--coral);
+  box-shadow: 0 0 0 4px #ff613d26;
+}
+.scan-file-label input:focus-visible {
+  outline: none;
 }
 .scan-file-label input {
   position: absolute;
@@ -1004,31 +1011,91 @@ defineExpose({ open })
   max-width: 380px;
   line-height: 1.6;
 }
-@media (max-width: 760px) {
+@media (max-width: 1023px) {
   .scan-dialog {
-    width: calc(100% - 24px);
-    max-height: calc(100dvh - 24px);
-    padding: 22px 18px;
-    border-radius: 22px;
+    width: min(920px, calc(100% - 32px));
+    max-height: calc(100dvh - 32px);
+    padding: 24px;
+    border-radius: 14px;
+    background: #fafaf8;
+    box-shadow: 0 20px 50px #0002;
+  }
+  .scan-dialog::backdrop {
+    background: #000c;
   }
   .scan-heading {
     gap: 12px;
     align-items: start;
+    padding-right: 36px;
+    margin-bottom: 20px;
   }
   .scan-heading h2 {
-    font-size: 22px;
+    font-size: 18px;
+    letter-spacing: normal;
   }
   .scan-heading p {
     font-size: 14px;
+    line-height: 1.5;
   }
   .scan-heading > .scan-badge {
     display: none;
   }
   .scan-upload {
-    padding: 24px 14px;
+    gap: 12px;
+    padding: 24px 16px;
+    border-width: 1px;
+    border-radius: 18px;
+  }
+  .scan-upload > svg {
+    width: 32px;
+    height: 32px;
   }
   .scan-upload h3 {
-    font-size: 19px;
+    font-size: 16px;
+    font-weight: 650;
+  }
+  .scan-upload p {
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .scan-upload .scan-small,
+  .scan-small,
+  .scan-privacy {
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .scan-dialog .button {
+    min-height: 46px;
+    padding: 12px;
+    gap: 8px;
+    border-radius: 18px;
+    font-size: 14px;
+  }
+  .scan-actions {
+    bottom: -24px;
+    gap: 8px;
+    margin: 20px -24px -24px;
+    padding: 16px 24px 24px;
+    border-top: 0;
+    background: #fafaf8;
+  }
+  .scan-actions .button {
+    flex: 1;
+  }
+  .scan-review-title,
+  .scan-tax-heading h3,
+  .scan-done h3 {
+    font-size: 18px;
+  }
+  .scan-review-description,
+  .scan-progress,
+  .scan-done p {
+    font-size: 14px;
+  }
+}
+@media (max-width: 760px) {
+  .scan-upload img {
+    max-height: 180px;
   }
   .scan-review-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -1040,20 +1107,26 @@ defineExpose({ open })
   .scan-preview img {
     max-height: 180px;
   }
-  .scan-actions {
-    flex-direction: column-reverse;
-    bottom: -22px;
-    margin: 24px -18px -22px;
-    padding: 14px 18px;
-  }
-  .scan-actions .button {
-    width: 100%;
-  }
   .scan-row {
     padding: 14px;
   }
   .scan-import-total {
     font-size: 13px;
+  }
+}
+@media (max-width: 380px) {
+  .scan-dialog {
+    padding: 20px;
+  }
+  .scan-actions {
+    flex-direction: column-reverse;
+    bottom: -20px;
+    margin: 20px -20px -20px;
+    padding: 16px 20px 20px;
+  }
+  .scan-actions .button {
+    width: 100%;
+    flex: none;
   }
 }
 </style>
