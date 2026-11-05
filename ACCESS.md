@@ -13,6 +13,23 @@ The default is `jdbc:h2:file:./data/splitbite`, creating `backend/data/splitbite
 
 An older in-memory process's data is not automatically migrated; stopping that process loses its memory data. Records created before private keys existed cannot acquire keys based only on public names. Deployment needs a persistent volume/database, rather than an ephemeral hosting filesystem.
 
+### Inspect the local database
+
+The optional `local` profile enables H2 Console only for local-computer requests. Stop the existing backend, then run from `backend/`:
+
+```sh
+./mvnw spring-boot:run -Dspring-boot.run.profiles=local
+```
+
+Open `http://localhost:8080/h2-console`. Use JDBC URL `jdbc:h2:file:./data/splitbite`, username `sa`, and a blank password (or the URL/credentials you explicitly configured). The default profile keeps this console disabled. Do not use `jdbc:h2:mem:splitbite`, which is a different database.
+
+```sql
+SELECT ID, NAME, SHARE_CODE, TAX, TIP FROM BILL;
+SELECT ID, NAME, BILL_ID FROM PARTICIPANT;
+SELECT ID, NAME, PRICE, QUANTITY, BILL_ID FROM BILL_ITEM;
+SELECT * FROM ITEM_CLAIM;
+```
+
 Start the frontend with Node 22.18+ or 24.12+:
 
 ```sh
@@ -77,3 +94,5 @@ Expected grand total: $14.40. Do not paste these private keys into ordinary gues
 Run `./mvnw test` from `backend/` (Windows: `.\mvnw.cmd test`). Ten tests cover startup; host/guest/cross-bill permissions; private-key/hash non-disclosure; host profile recovery without duplicate people; older-profile binding; claimed-item deletion; concurrent duplicate claims; item precision; and real file-database close/reopen across application contexts. Tests use isolated memory/temporary databases.
 
 Run `npm test` from `frontend/` (65 tests), then `npm run build`. Tests cover calculations, secure rejoining, per-tab credentials, host-link recovery, legacy linking with both keys, deletion, receipt parsing and item/tax import failures.
+
+Browser QA used a separate backend/database and frontend origin: create a bill, add $12 food and $0.60 tax, register Sally once, claim food, then reopen a host link copied before registration. The new tab restored Sally without a name form, allowed her own unclaim/reclaim, and showed `(you)` in Overview. A guest Tom tab could share the item but had no item-edit controls and disabled charge fields. After restarting that backend, Sally and Tom still owed $7.20 each, and H2 Console queries confirmed one bill, two participant IDs and two claims. The console was verified through the opt-in local profile. Existing user servers and data were not used for these mutations.
