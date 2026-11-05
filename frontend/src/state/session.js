@@ -1,4 +1,5 @@
 import { shallowRef } from 'vue'
+import { createParticipantSession } from '../domain/participantSession.js'
 const memory = new Map()
 export function readSaved(key, fallback = null) {
   try {
@@ -16,7 +17,11 @@ export function save(key, value) {
   }
 }
 export const activeParticipant = shallowRef(null)
+const participants = createParticipantSession()
+export function readParticipant(code) {
+  return participants.read(code)
+}
 export function rememberParticipant(code, participant) {
-  save(`splitbite-person:${code}`, participant)
+  participants.remember(code, participant)
   activeParticipant.value = participant
 }

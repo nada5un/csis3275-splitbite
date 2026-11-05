@@ -1,4 +1,8 @@
-import { selectReceiptRead } from '../domain/receipt.js'
+import {
+  receiptPriceRegions,
+  replaceReceiptPrice,
+  selectReceiptRead,
+} from '../domain/receipt.js'
 import { normalizeReceiptPixels } from '../domain/receiptImage.js'
 
 export const MAX_RECEIPT_BYTES = 12 * 1024 * 1024
@@ -44,7 +48,7 @@ async function prepareImage(file) {
 
 export async function recognizeReceipt(
   file,
-  { signal, onProgress = () => {} } = {},
+  { signal, onProgress = () => {}, adjustedPhoto = false } = {},
 ) {
   const fileError = receiptFileError(file)
   if (fileError) throw new Error(fileError)
@@ -98,10 +102,60 @@ export async function recognizeReceipt(
     }
     await worker.setParameters({
       preserve_interword_spaces: '1',
-      tessedit_pageseg_mode: PSM.AUTO,
+      tessedit_pageseg_mode: adjustedPhoto ? PSM.SINGLE_BLOCK : PSM.AUTO,
     })
     phase = 1
     const first = await worker.recognize(image, {}, { text: true, tsv: true })
+    async function checkPrices(data) {
+      const regions = receiptPriceRegions(data.tsv)
+      if (!regions.length) return data
+      onProgress({
+        label: 'Checking decimal points in price close-ups…',
+        progress: phase === 1 ? 45 : 95,
+      })
+      await worker.setParameters({
+        tessedit_pageseg_mode: PSM.SINGLE_LINE,
+        tessedit_char_whitelist: '$0123456789.,()',
+      })
+      try {
+        for (const region of regions) {
+          if (cancelled) throw new DOMException('Cancelled', 'AbortError')
+          const pad = Math.max(8, Math.round(region.height * 0.25))
+          const x = Math.max(0, region.x - pad),
+            y = Math.max(0, region.y - pad)
+          const width = Math.min(image.width - x, region.width + pad * 2),
+            height = Math.min(image.height - y, region.height + pad * 2)
+          if (width <= 0 || height <= 0) continue
+          const crop = document.createElement('canvas')
+          crop.width = width * 2
+          crop.height = height * 2
+          crop
+            .getContext('2d')
+            .drawImage(
+              image,
+              x,
+              y,
+              width,
+              height,
+              0,
+              0,
+              crop.width,
+              crop.height,
+            )
+          const result = await worker.recognize(crop)
+          data = replaceReceiptPrice(
+            data,
+            region,
+            result.data.text,
+            result.data.confidence,
+          )
+        }
+      } finally {
+        await worker.setParameters({ tessedit_char_whitelist: '' })
+      }
+      return data
+    }
+    first.data = await checkPrices(first.data)
     if (cancelled) throw new DOMException('Cancelled', 'AbortError')
     const initial = selectReceiptRead([first.data])
     const sum = initial.items.reduce(
@@ -111,6 +165,8 @@ export async function recognizeReceipt(
     )
     if (
       initial.items.length &&
+      initial.tax &&
+      !initial.tax.needsReview &&
       initial.receiptSubtotal !== null &&
       sum === initial.receiptSubtotal
     )
@@ -128,6 +184,7 @@ export async function recognizeReceipt(
     await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK })
     phase = 2
     const second = await worker.recognize(image, {}, { text: true, tsv: true })
+    second.data = await checkPrices(second.data)
     if (cancelled) throw new DOMException('Cancelled', 'AbortError')
     return selectReceiptRead([first.data, second.data])
   }

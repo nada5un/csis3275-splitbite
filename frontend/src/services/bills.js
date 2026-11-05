@@ -1,6 +1,6 @@
 import axios from 'axios'
 import { joinExistingBill, normalizeShareCode } from '../domain/joinBill.js'
-import { readSaved } from '../state/session.js'
+import { readParticipant } from '../state/session.js'
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
@@ -15,7 +15,7 @@ export async function createBill(name) {
 export async function joinBill(shareCode, name, { signal } = {}) {
   const code = normalizeShareCode(shareCode)
   return joinExistingBill(api, code, name, {
-    remembered: readSaved(`splitbite-person:${code}`),
+    remembered: readParticipant(code),
     signal,
   })
 }

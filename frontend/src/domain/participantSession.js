@@ -1,0 +1,35 @@
+// Bill data can be shared across tabs; the person operating each tab cannot.
+// Do not migrate the old localStorage pointer: another tab may have overwritten
+// it already, so it is not evidence of this tab's participant identity.
+export function createParticipantSession(storage = () => sessionStorage) {
+  const memory = new Map()
+  const keyFor = (code) => `splitbite-tab-person:${String(code).toUpperCase()}`
+  const valid = (person) =>
+    person &&
+    Number.isSafeInteger(person.id) &&
+    person.id > 0 &&
+    typeof person.name === 'string' &&
+    person.name.trim().length > 0
+  return {
+    read(code) {
+      const key = keyFor(code)
+      try {
+        const person = JSON.parse(storage().getItem(key)) ?? memory.get(key)
+        return valid(person) ? person : null
+      } catch {
+        return memory.get(key) ?? null
+      }
+    },
+    remember(code, person) {
+      if (!valid(person)) throw new Error('Invalid participant identity')
+      const key = keyFor(code)
+      const identity = { id: person.id, name: person.name }
+      memory.set(key, identity)
+      try {
+        storage().setItem(key, JSON.stringify(identity))
+      } catch {
+        // A tab can still operate until reload if browser storage is blocked.
+      }
+    },
+  }
+}

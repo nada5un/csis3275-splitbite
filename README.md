@@ -314,7 +314,7 @@ SELECT * FROM ITEM_CLAIM;
 - Share-code generation currently checks for collisions in code but does not enforce a database unique constraint; consider adding it.
 - Percentage-based tip is stored as a computed amount. This frontend remembers the selected mode and reapplies it after item changes; other API clients must do the same or the backend must store the mode.
 - Current implementation divides a **whole receipt row** (`price × quantity`) among claimants. Per-unit assignment for items with quantity > 1 would require additional modeling.
-- The frontend has 32 automated tests plus browser checks, including the supplied photographed receipt. Backend automated integration tests and deployment remain separate work.
+- The frontend has 56 automated tests plus browser checks, including menu and tax recognition from the supplied photographed receipt. Backend automated integration tests and deployment remain separate work.
 
 ## Git workflow
 

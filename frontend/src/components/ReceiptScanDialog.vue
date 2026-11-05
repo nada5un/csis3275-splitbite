@@ -1,7 +1,9 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
-import { importReceiptItems, validReceiptItem } from '../domain/receipt.js'
+import ReceiptPhotoAdjuster from './ReceiptPhotoAdjuster.vue'
+import { receiptTaxCents, validReceiptItem } from '../domain/receipt.js'
+import { importReceipt } from '../domain/receiptImport.js'
 import { money } from '../domain/money.js'
 import { receiptFileError, recognizeReceipt } from '../services/receiptOcr.js'
 
@@ -9,11 +11,14 @@ const props = defineProps({
   busy: Boolean,
   save: { type: Function, required: true },
   afterImport: { type: Function, required: true },
+  currentTax: { type: Number, default: 0 },
 })
 const emit = defineEmits(['manual', 'saving'])
 const dialog = ref(null),
   fileInput = ref(null),
   file = ref(null),
+  originalFile = ref(null),
+  adjusted = ref(false),
   preview = ref('')
 const stage = ref('choose'),
   rows = ref([]),
@@ -24,6 +29,11 @@ const status = ref(''),
   progress = ref(0),
   savedCount = ref(0),
   saving = ref(false)
+const detectedTax = ref(null),
+  taxAmount = ref(''),
+  applyReceiptTax = ref(false),
+  taxSaved = ref(false),
+  savedTax = ref(null)
 let controller,
   version = 0,
   nextId = 0
@@ -44,6 +54,30 @@ const subtotalMatches = computed(
   () =>
     !invalid.value && Math.round(total.value * 100) === receiptSubtotal.value,
 )
+const pendingTax = computed(
+  () => !!detectedTax.value && applyReceiptTax.value && !taxSaved.value,
+)
+const invalidTax = computed(
+  () => pendingTax.value && receiptTaxCents(taxAmount.value) === null,
+)
+const canSave = computed(
+  () =>
+    (selected.value.length > 0 || pendingTax.value) &&
+    !invalid.value &&
+    !invalidTax.value,
+)
+const saveLabel = computed(() => {
+  if (props.busy || saving.value) return 'Saving…'
+  if (!selected.value.length && pendingTax.value) return 'Apply receipt tax'
+  return `Add ${selected.value.length} selected ${selected.value.length === 1 ? 'item' : 'items'}${pendingTax.value ? ' & apply tax' : ''}`
+})
+function resetTax() {
+  detectedTax.value = null
+  taxAmount.value = ''
+  applyReceiptTax.value = false
+  taxSaved.value = false
+  savedTax.value = null
+}
 
 async function open() {
   error.value = ''
@@ -61,6 +95,8 @@ function releasePhoto() {
   if (preview.value) URL.revokeObjectURL(preview.value)
   preview.value = ''
   file.value = null
+  originalFile.value = null
+  adjusted.value = false
 }
 function close() {
   if (props.busy) return
@@ -69,6 +105,7 @@ function close() {
   rows.value = []
   rawText.value = ''
   receiptSubtotal.value = null
+  resetTax()
   releasePhoto()
   if (fileInput.value) fileInput.value.value = ''
 }
@@ -86,11 +123,25 @@ function choose(event) {
   }
   releasePhoto()
   file.value = photo
+  originalFile.value = photo
   preview.value = URL.createObjectURL(photo)
   rows.value = []
   rawText.value = ''
   receiptSubtotal.value = null
+  resetTax()
   savedCount.value = 0
+}
+function applyAdjustment(photo) {
+  if (preview.value) URL.revokeObjectURL(preview.value)
+  file.value = photo
+  preview.value = URL.createObjectURL(photo)
+  adjusted.value = true
+  stage.value = 'choose'
+  error.value = ''
+}
+function useOriginal() {
+  applyAdjustment(originalFile.value)
+  adjusted.value = false
 }
 async function scan() {
   if (!file.value || props.busy || stage.value === 'reading') return
@@ -101,6 +152,7 @@ async function scan() {
   progress.value = 0
   try {
     const result = await recognizeReceipt(file.value, {
+      adjustedPhoto: adjusted.value,
       signal: controller.signal,
       onProgress: (value) => {
         if (current === version) {
@@ -112,6 +164,9 @@ async function scan() {
     if (current !== version) return
     rawText.value = result.text
     receiptSubtotal.value = result.receiptSubtotal
+    detectedTax.value = result.tax
+    taxAmount.value = result.tax ? (result.tax.totalCents / 100).toFixed(2) : ''
+    applyReceiptTax.value = !!result.tax && !result.tax.needsReview
     rows.value = result.items.map((row) => ({
       ...row,
       id: ++nextId,
@@ -156,7 +211,7 @@ function anotherPhoto() {
   error.value = ''
 }
 async function save() {
-  if (props.busy || saving.value || !selected.value.length) return
+  if (props.busy || saving.value || !canSave.value) return
   error.value = ''
   if (invalid.value) {
     error.value =
@@ -165,23 +220,29 @@ async function save() {
   }
   saving.value = true
   emit('saving', true)
-  let count = 0
+  const requestedTax = pendingTax.value
+    ? receiptTaxCents(taxAmount.value)
+    : null
   try {
-    await importReceiptItems([...selected.value], props.save, (row) => {
-      removeRow(row.id)
-      count++
-      savedCount.value++
+    const result = await importReceipt([...selected.value], requestedTax, {
+      saveItem: props.save,
+      itemSaved: (row) => {
+        removeRow(row.id)
+        savedCount.value++
+      },
+      finalize: props.afterImport,
     })
+    taxSaved.value = result.taxSaved
+    if (result.taxSaved) savedTax.value = requestedTax
     stage.value = 'done'
-  } catch {
-    error.value = `${count ? `${count} item${count === 1 ? '' : 's'} added. ` : ''}We couldn’t finish saving. Check the bill or connection before retrying. Confirmed saved rows have been removed; only the remaining rows will be sent again.`
+  } catch (cause) {
+    error.value =
+      cause.phase === 'tax'
+        ? 'The menu items were saved, but the receipt tax could not be confirmed. Retry Apply receipt tax, or turn it off and edit Tax & Tip later. Saved items will not be added again.'
+        : `${cause.count ? `${cause.count} item${cause.count === 1 ? '' : 's'} added. ` : ''}We couldn’t finish saving. Check the bill or connection before retrying. Confirmed saved rows have been removed; only the remaining rows will be sent again. Receipt tax is applied after all selected items are saved.`
   } finally {
-    try {
-      await props.afterImport(count)
-    } finally {
-      saving.value = false
-      emit('saving', false)
-    }
+    saving.value = false
+    emit('saving', false)
   }
 }
 onBeforeUnmount(() => {
@@ -242,6 +303,30 @@ defineExpose({ open })
         <p class="muted scan-small">
           JPG, PNG or WebP · up to 12 MB · English receipts
         </p>
+        <template v-if="preview && stage === 'choose'">
+          <button
+            class="button button-secondary"
+            type="button"
+            @click="stage = 'adjust'"
+          >
+            Crop &amp; straighten
+          </button>
+          <p class="muted scan-small">
+            For tilted photos or dark payment screens, select the screen corners
+            and enable Dark screen.
+          </p>
+          <button
+            v-if="adjusted"
+            class="button button-secondary"
+            type="button"
+            @click="useOriginal"
+          >
+            Use original photo
+          </button>
+          <p v-if="adjusted" class="scan-small">
+            Adjusted preview · your original photo is unchanged.
+          </p>
+        </template>
       </div>
       <div
         v-if="stage === 'reading'"
@@ -262,10 +347,16 @@ defineExpose({ open })
         </p>
       </div>
       <p class="scan-privacy muted">
-        Your photo is read in this browser. Only items you confirm are added to
-        the bill.
+        Your photo is read in this browser. Review the items and tax before
+        saving them to the bill.
       </p>
     </template>
+    <ReceiptPhotoAdjuster
+      v-else-if="stage === 'adjust'"
+      :file="originalFile"
+      @apply="applyAdjustment"
+      @cancel="stage = 'choose'"
+    />
     <template v-else-if="stage === 'review'">
       <h3 class="scan-review-title" tabindex="-1">Check your items</h3>
       <p class="muted scan-review-description">
@@ -393,24 +484,94 @@ defineExpose({ open })
         <summary>View recognized text</summary>
         <pre>{{ rawText }}</pre>
       </details>
+      <section
+        v-if="detectedTax"
+        class="scan-tax"
+        aria-labelledby="scan-tax-title"
+      >
+        <div class="scan-tax-heading">
+          <h3 id="scan-tax-title">Receipt tax</h3>
+          <label class="scan-include"
+            ><input
+              v-model="applyReceiptTax"
+              type="checkbox"
+              :disabled="busy"
+            />Apply receipt tax</label
+          >
+        </div>
+        <dl class="scan-tax-lines">
+          <div v-for="(line, index) in detectedTax.lines" :key="index">
+            <dt>{{ line.label }}</dt>
+            <dd>{{ money(line.cents / 100) }}</dd>
+          </div>
+        </dl>
+        <p v-if="detectedTax.needsReview" class="scan-row-note">
+          <AppIcon name="warning" />Some tax readings are missing or disagree.
+          Check the photo, edit the total, then select Apply receipt tax.
+        </p>
+        <label class="scan-tax-label" for="scan-tax-amount"
+          >Total tax ($)</label
+        >
+        <input
+          id="scan-tax-amount"
+          v-model="taxAmount"
+          type="number"
+          inputmode="decimal"
+          min="0"
+          max="99999999.99"
+          step="0.01"
+          :disabled="busy || !applyReceiptTax"
+          :aria-invalid="invalidTax"
+          :aria-describedby="invalidTax ? 'scan-tax-error' : 'scan-tax-help'"
+        />
+        <p v-if="invalidTax" id="scan-tax-error" class="scan-row-note">
+          Enter a non-negative tax amount with at most two decimal places.
+        </p>
+        <p id="scan-tax-help" class="muted scan-small">
+          {{
+            applyReceiptTax
+              ? `This replaces the bill’s current total tax of ${money(currentTax)}. It applies to the whole bill.`
+              : `The bill’s current tax of ${money(currentTax)} will be kept.`
+          }}
+        </p>
+      </section>
+      <p v-else class="muted scan-tax-missing">
+        No tax amount was detected. The bill’s current tax will be kept.
+      </p>
       <div class="scan-import-total">
         <span>{{ selected.length }} selected · Food subtotal</span
         ><strong>{{ invalid ? 'Check details' : money(total) }}</strong>
       </div>
       <p class="muted scan-small">
-        Set the receipt’s tax and tip separately in Tax &amp; Tip after adding
-        items.
+        {{
+          pendingTax && !invalidTax
+            ? `Tax to apply: ${money(receiptTaxCents(taxAmount) / 100)}. `
+            : ''
+        }}You can adjust tax and tip later in Tax &amp; Tip.
       </p>
     </template>
     <div v-else-if="stage === 'done'" class="scan-done" role="status">
       <span class="scan-badge"><AppIcon name="check-circle" /></span>
-      <h3>{{ savedCount }} {{ savedCount === 1 ? 'item' : 'items' }} added</h3>
+      <h3>
+        {{
+          savedCount
+            ? `${savedCount} ${savedCount === 1 ? 'item' : 'items'} added`
+            : 'Receipt tax saved'
+        }}
+      </h3>
       <p class="muted">
-        Your receipt items are ready. You can still edit them on the bill.
+        {{
+          savedCount
+            ? 'Your receipt items are ready. You can still edit them on the bill.'
+            : 'Your bill is updated. You can adjust tax and tip in Tax & Tip.'
+        }}
+      </p>
+      <p v-if="taxSaved" class="scan-tax-saved">
+        Receipt tax applied: <strong>{{ money(savedTax / 100) }}</strong>
       </p>
     </div>
     <p v-if="error" class="scan-error" role="alert">{{ error }}</p>
-    <div class="scan-actions">
+    <div v-if="stage !== 'adjust'" class="scan-actions">
       <template v-if="stage === 'reading'"
         ><button
           class="button button-secondary"
@@ -443,14 +604,10 @@ defineExpose({ open })
         ><button
           class="button button-primary"
           type="button"
-          :disabled="busy || !selected.length || invalid"
+          :disabled="busy || saving || !canSave"
           @click="save"
         >
-          {{
-            busy
-              ? 'Adding items…'
-              : `Add ${selected.length} selected ${selected.length === 1 ? 'item' : 'items'}`
-          }}
+          {{ saveLabel }}
         </button></template
       >
       <button
@@ -761,6 +918,67 @@ defineExpose({ open })
 .scan-import-total strong {
   white-space: nowrap;
   font-size: 20px;
+}
+.scan-tax {
+  margin-top: 20px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: white;
+}
+.scan-tax-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.scan-tax-heading h3 {
+  font-size: 20px;
+}
+.scan-tax-heading label {
+  font-size: 14px;
+}
+.scan-tax-lines {
+  margin-top: 16px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.scan-tax-lines > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 4px;
+}
+.scan-tax-label {
+  display: block;
+  margin-top: 16px;
+  margin-bottom: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.scan-tax > input {
+  width: min(100%, 260px);
+  padding: 12px;
+  border: 1px solid #ddd;
+  border-radius: 12px;
+  color: var(--ink);
+  background: white;
+  font-size: 16px;
+}
+.scan-tax > input[aria-invalid='true'] {
+  border-color: #a32c19;
+}
+.scan-tax #scan-tax-help {
+  margin-top: 10px;
+}
+.scan-tax-missing {
+  margin-top: 20px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.scan-tax-saved {
+  color: #226444;
 }
 .scan-error {
   margin-top: 18px;

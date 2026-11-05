@@ -30,7 +30,7 @@ import {
 } from '../services/workspace'
 import {
   activeParticipant,
-  readSaved,
+  readParticipant,
   rememberParticipant,
 } from '../state/session'
 
@@ -153,12 +153,11 @@ async function refresh(forceDraft = false, first = false) {
     const result = await loadWorkspace(code.value, isDemo.value)
     if (version !== loadVersion) return
     data.value = result
-    const saved = readSaved(
-      `splitbite-person:${isDemo.value ? 'demo' : code.value}`,
-    )
+    const saved = readParticipant(isDemo.value ? 'demo' : code.value)
     const current =
-      result.participants.find((p) => p.id === saved?.id) ||
-      (isDemo.value ? result.participants.find((p) => p.id === 4) : null)
+      result.participants.find(
+        (p) => p.id === saved?.id && p.name === saved.name,
+      ) || (isDemo.value ? result.participants.find((p) => p.id === 4) : null)
     activeParticipant.value = current
       ? { ...current, avatarColor: avatarColor(current.id) }
       : null
@@ -228,12 +227,29 @@ function saveScannedItem(item) {
 function receiptSaving(value) {
   busy.value = value
 }
-async function receiptImported(count) {
-  if (!count) return
+async function receiptImported(count, receiptTax = null) {
+  if (!count && receiptTax === null) return
   const previousPercent = percent.value
+  const previousTip = data.value.bill.tip
   await refresh(true)
-  if (!error.value) await reprice(previousPercent)
-  notify(`Added ${count} receipt ${count === 1 ? 'item' : 'items'}`)
+  if (error.value) throw new Error(error.value)
+  if (receiptTax !== null) {
+    await setCharges(
+      code.value,
+      isDemo.value,
+      receiptTax / 100,
+      previousPercent,
+      previousTip,
+      subtotal.value,
+    )
+    await refresh(true)
+    if (error.value) throw new Error(error.value)
+  } else await reprice(previousPercent)
+  notify(
+    count
+      ? `Added ${count} receipt ${count === 1 ? 'item' : 'items'}${receiptTax !== null ? ' and applied receipt tax' : ''}`
+      : 'Receipt tax saved',
+  )
 }
 async function enterManually() {
   await nextTick()
@@ -938,6 +954,7 @@ onBeforeUnmount(() => {
     :busy="busy"
     :save="saveScannedItem"
     :after-import="receiptImported"
+    :current-tax="Number(data?.bill.tax || 0)"
     @saving="receiptSaving"
     @manual="enterManually"
   />
