@@ -7,6 +7,9 @@ import org.springframework.web.bind.annotation.*;
 
 import com.splitbite.entity.Bill;
 import com.splitbite.service.BillService;
+import com.splitbite.service.BillAccessService;
+import com.splitbite.service.AccessTokens;
+import com.splitbite.service.ParticipantService;
 import java.math.BigDecimal;
 
 @RestController
@@ -14,24 +17,30 @@ import java.math.BigDecimal;
 public class BillController {
 
     private final BillService billService;
+    private final BillAccessService access;
+    private final ParticipantService participants;
 
-    public BillController(BillService billService) {
+    public BillController(BillService billService, BillAccessService access, ParticipantService participants) {
         this.billService = billService;
+        this.access = access;
+        this.participants = participants;
     }
 
     @PostMapping
-    public ResponseEntity<Bill> createBill(
+    public ResponseEntity<?> createBill(
             @RequestBody Map<String, String> request) {
 
         String name = request.get("name");
 
-        if (name == null || name.isBlank()) {
+        if (name == null || name.isBlank() || name.trim().length() > 100) {
             return ResponseEntity.badRequest().build();
         }
 
-        Bill bill = billService.createBill(name);
+        String token = AccessTokens.issue();
+        Bill bill = billService.createBill(name.trim(), AccessTokens.hash(token));
 
-        return ResponseEntity.ok(bill);
+        return ResponseEntity.ok(Map.of("id", bill.getId(), "name", bill.getName(),
+                "shareCode", bill.getShareCode(), "tax", bill.getTax(), "tip", bill.getTip(), "hostToken", token));
     }
     
     @GetMapping("/{shareCode}")
@@ -46,12 +55,45 @@ public class BillController {
         }
     }
     
+    @GetMapping("/{shareCode}/access")
+    public ResponseEntity<?> getAccess(@PathVariable String shareCode,
+            @RequestHeader(value = "X-Host-Token", required = false) String token) {
+        try {
+            boolean host = access.isHost(shareCode, token);
+            var person = host ? access.hostParticipant(shareCode, token) : null;
+            if (person == null) return ResponseEntity.ok(Map.of("host", host));
+            return ResponseEntity.ok(Map.of("host", true, "participant", Map.of(
+                    "id", person.getId(), "name", person.getName(), "billId", person.getBillId())));
+        } catch (java.util.NoSuchElementException e) {
+            return ResponseEntity.notFound().build();
+        }
+    }
+
+    @PostMapping("/{shareCode}/host-participant")
+    public ResponseEntity<?> linkHost(@PathVariable String shareCode,
+            @RequestHeader(value = "X-Host-Token", required = false) String host,
+            @RequestHeader(value = "X-Participant-Token", required = false) String guest,
+            @RequestBody Map<String, Long> request) {
+        try {
+            access.requireHost(shareCode, host);
+            Long id = request.get("participantId");
+            if (id == null) return ResponseEntity.badRequest().build();
+            access.requireParticipant(shareCode, id, guest);
+            var person = participants.linkHost(shareCode, id);
+            return ResponseEntity.ok(Map.of("id", person.getId(), "name", person.getName(), "billId", person.getBillId()));
+        } catch (java.util.NoSuchElementException e) {
+            return ResponseEntity.notFound().build();
+        }
+    }
+
     @PutMapping("/{shareCode}/charges")
     public ResponseEntity<?> updateCharges(
             @PathVariable String shareCode,
+            @RequestHeader(value = "X-Host-Token", required = false) String token,
             @RequestBody Map<String, Object> request) {
 
         try {
+            access.requireHost(shareCode, token);
             BigDecimal tax = new BigDecimal(
                     request.get("tax").toString());
 

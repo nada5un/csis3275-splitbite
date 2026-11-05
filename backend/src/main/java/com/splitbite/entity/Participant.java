@@ -1,6 +1,7 @@
 package com.splitbite.entity;
 
 import jakarta.persistence.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 @Entity
 public class Participant {
@@ -11,6 +12,10 @@ public class Participant {
 
     @Column(nullable = false)
     private String name;
+
+    @JsonIgnore
+    @Column(length = 64)
+    private String tokenHash;
 
     @ManyToOne
     @JoinColumn(name = "bill_id", nullable = false)
@@ -27,6 +32,10 @@ public class Participant {
     public Long getId() {
         return id;
     }
+
+    @JsonIgnore
+    public String getTokenHash() { return tokenHash; }
+    public void setTokenHash(String value) { tokenHash = value; }
 
     public String getName() {
         return name;

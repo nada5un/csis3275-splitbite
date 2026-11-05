@@ -8,21 +8,25 @@ import org.springframework.web.bind.annotation.*;
 
 import com.splitbite.entity.ItemClaim;
 import com.splitbite.service.ItemClaimService;
+import com.splitbite.service.BillAccessService;
 
 @RestController
 @RequestMapping("/api/bills/{shareCode}/items/{itemId}/claims")
 public class ItemClaimController {
 
     private final ItemClaimService claimService;
+    private final BillAccessService access;
 
-    public ItemClaimController(ItemClaimService claimService) {
+    public ItemClaimController(ItemClaimService claimService, BillAccessService access) {
         this.claimService = claimService;
+        this.access = access;
     }
 
     @PostMapping
     public ResponseEntity<?> claimItem(
             @PathVariable String shareCode,
             @PathVariable Long itemId,
+            @RequestHeader(value = "X-Participant-Token", required = false) String token,
             @RequestBody Map<String, Long> request) {
 
         try {
@@ -31,6 +35,7 @@ public class ItemClaimController {
             if (participantId == null) {
                 return ResponseEntity.badRequest().build();
             }
+            access.requireParticipant(shareCode, participantId, token);
 
             ItemClaim claim = claimService.claimItem(
                     shareCode, itemId, participantId);
@@ -77,9 +82,11 @@ public class ItemClaimController {
     public ResponseEntity<Void> unclaimItem(
             @PathVariable String shareCode,
             @PathVariable Long itemId,
-            @PathVariable Long participantId) {
+            @PathVariable Long participantId,
+            @RequestHeader(value = "X-Participant-Token", required = false) String token) {
 
         try {
+            access.requireParticipant(shareCode, participantId, token);
             claimService.unclaimItem(
                     shareCode, itemId, participantId);
 

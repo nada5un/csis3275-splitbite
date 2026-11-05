@@ -27,7 +27,7 @@ public class BillService {
 	    this.billRepository = billRepository;
 	    this.billItemRepository = billItemRepository;
 	}
-    public Bill createBill(String name) {
+    public Bill createBill(String name, String hostTokenHash) {
 
         String shareCode;
 
@@ -39,6 +39,7 @@ public class BillService {
         } while (billRepository.findByShareCode(shareCode).isPresent());
 
         Bill bill = new Bill(name, shareCode);
+        bill.setHostTokenHash(hostTokenHash);
 
         return billRepository.save(bill);
     }

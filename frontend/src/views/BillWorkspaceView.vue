@@ -19,6 +19,7 @@ import ReceiptScanDialog from '../components/ReceiptScanDialog.vue'
 import ShareCodeCard from '../components/ShareCodeCard.vue'
 import TotalsCard from '../components/TotalsCard.vue'
 import { cents, money } from '../domain/money'
+import { hostTokenFromHash, privateHostLink } from '../domain/billAccess.js'
 import { billErrorMessage } from '../services/bills'
 import {
   addParticipant,
@@ -32,6 +33,8 @@ import {
   activeParticipant,
   readParticipant,
   rememberParticipant,
+  readHostToken,
+  rememberHostToken,
 } from '../state/session'
 
 const route = useRoute(),
@@ -67,6 +70,7 @@ let loadVersion = 0,
   polling
 const items = computed(() => data.value?.items || [])
 const summary = computed(() => data.value?.summary)
+const canEdit = computed(() => isDemo.value || data.value?.canEdit === true)
 const person = computed(() => activeParticipant.value)
 const mine = computed(() =>
   summary.value?.participants.find(
@@ -95,6 +99,7 @@ const draftSummary = computed(() => ({
 }))
 const taxDirty = computed(
   () =>
+    canEdit.value &&
     !!data.value &&
     (cents(tax.value || 0) !== cents(data.value.bill.tax) ||
       cents(draftTip.value) !== cents(data.value.bill.tip) ||
@@ -153,11 +158,14 @@ async function refresh(forceDraft = false, first = false) {
     const result = await loadWorkspace(code.value, isDemo.value)
     if (version !== loadVersion) return
     data.value = result
+    if (!isDemo.value && result.identity)
+      rememberParticipant(code.value, result.identity)
     const saved = readParticipant(isDemo.value ? 'demo' : code.value)
-    const current =
-      result.participants.find(
-        (p) => p.id === saved?.id && p.name === saved.name,
-      ) || (isDemo.value ? result.participants.find((p) => p.id === 4) : null)
+    const current = isDemo.value
+      ? result.participants.find(
+          (p) => p.id === saved?.id && p.name === saved.name,
+        ) || result.participants.find((p) => p.id === 4)
+      : result.identity
     activeParticipant.value = current
       ? { ...current, avatarColor: avatarColor(current.id) }
       : null
@@ -175,8 +183,14 @@ async function refresh(forceDraft = false, first = false) {
   }
 }
 watch(
-  () => `${route.name}:${route.params.shareCode || ''}`,
-  () => {
+  () => `${route.name}:${route.params.shareCode || ''}:${route.hash}`,
+  async () => {
+    if (!isDemo.value && route.hash.startsWith('#host=')) {
+      const token = hostTokenFromHash(route.hash)
+      if (token) rememberHostToken(code.value, token)
+      await router.replace({ path: route.path, query: route.query, hash: '' })
+      return
+    }
     filter.value = 'All'
     refresh(true, true)
   },
@@ -184,7 +198,7 @@ watch(
 )
 
 async function reprice(previousPercent) {
-  if (previousPercent === null) return
+  if (!canEdit.value || previousPercent === null) return
   try {
     await setCharges(
       code.value,
@@ -201,7 +215,7 @@ async function reprice(previousPercent) {
   }
 }
 async function submitItem(item, another) {
-  if (busy.value) return
+  if (busy.value || !canEdit.value) return
   busy.value = true
   const previousPercent = percent.value
   let succeeded = false
@@ -222,12 +236,14 @@ async function submitItem(item, another) {
   }
 }
 function saveScannedItem(item) {
+  if (!canEdit.value) throw new Error('Only the host can add receipt items.')
   return saveItem(code.value, isDemo.value, item)
 }
 function receiptSaving(value) {
   busy.value = value
 }
 async function receiptImported(count, receiptTax = null) {
+  if (!canEdit.value) throw new Error('Host access is required.')
   if (!count && receiptTax === null) return
   const previousPercent = percent.value
   const previousTip = data.value.bill.tip
@@ -256,11 +272,12 @@ async function enterManually() {
   itemDialog.value.open()
 }
 function askDelete(item) {
+  if (!canEdit.value) return
   deleting.value = item
   deleteDialog.value.showModal()
 }
 async function removeItem() {
-  if (busy.value) return
+  if (busy.value || !canEdit.value) return
   busy.value = true
   const previousPercent = percent.value
   try {
@@ -379,6 +396,27 @@ async function copySummary() {
     )
   }
 }
+async function copyHostLink() {
+  if (!canEdit.value || isDemo.value) return
+  try {
+    await navigator.clipboard.writeText(
+      privateHostLink(
+        location.origin,
+        import.meta.env.BASE_URL,
+        code.value,
+        readHostToken(code.value),
+      ),
+    )
+    notify(
+      'Private host link copied. Keep it for yourself; use Share link to invite friends.',
+    )
+  } catch {
+    notify(
+      'Couldn’t copy your host link. Keep this tab open to retain editing access.',
+      true,
+    )
+  }
+}
 polling = setInterval(() => {
   if (
     !isDemo.value &&
@@ -436,6 +474,25 @@ onBeforeUnmount(() => {
       <div v-if="isDemo" class="workspace demo-label">
         Sample bill · saved in this browser
       </div>
+      <div
+        v-else-if="canEdit && section === 'items'"
+        class="workspace access-note"
+      >
+        <span
+          >You're the host. Save your private link to edit this bill
+          later.</span
+        >
+        <button class="text-button" type="button" @click="copyHostLink">
+          Copy private host link
+        </button>
+      </div>
+      <p
+        v-else-if="!canEdit && ['items', 'tax'].includes(section)"
+        class="workspace access-note"
+      >
+        Only the host can edit receipt items, tax and tip. Choose your food in
+        Claim.
+      </p>
 
       <div v-if="section === 'items'" class="workspace workspace-grid">
         <section>
@@ -446,7 +503,7 @@ onBeforeUnmount(() => {
                 {{ items.length }} {{ items.length === 1 ? 'item' : 'items' }}
               </p>
             </div>
-            <div class="receipt-add-actions">
+            <div v-if="canEdit" class="receipt-add-actions">
               <button
                 class="button button-secondary"
                 type="button"
@@ -468,13 +525,17 @@ onBeforeUnmount(() => {
           <div v-if="!items.length" class="empty-receipt">
             <span class="empty-icon"><AppIcon name="receipt" /></span>
             <h3>No items yet</h3>
-            <p class="muted">
+            <p v-if="canEdit" class="muted">
               Add each line from the receipt — name, price<br
                 class="desktop-break"
               />
               and quantity.
             </p>
+            <p v-else class="muted">
+              The host's receipt items will appear here.
+            </p>
             <button
+              v-if="canEdit"
               class="button button-secondary"
               type="button"
               @click="itemDialog.open()"
@@ -497,7 +558,7 @@ onBeforeUnmount(() => {
               <strong>{{
                 money((cents(item.price) * item.quantity) / 100)
               }}</strong>
-              <div class="receipt-edit-actions">
+              <div v-if="canEdit" class="receipt-edit-actions">
                 <button
                   class="icon-button"
                   type="button"
@@ -527,7 +588,7 @@ onBeforeUnmount(() => {
           /><TotalsCard
             :summary="summary"
             :percent="percent"
-            edit
+            :edit="canEdit"
             @edit="go('tax')"
           /><button
             class="button button-primary workspace-continue"
@@ -545,7 +606,7 @@ onBeforeUnmount(() => {
         class="workspace workspace-grid tax-form"
         @submit.prevent="continueFromTax"
       >
-        <div class="tax-panels">
+        <fieldset class="tax-panels" :disabled="busy || !canEdit">
           <section class="workspace-card">
             <h2>Tax</h2>
             <p class="muted card-description">
@@ -606,11 +667,11 @@ onBeforeUnmount(() => {
               />
             </div>
           </section>
-        </div>
+        </fieldset>
         <aside class="workspace-sidebar">
           <TotalsCard
             :summary="draftSummary"
-            title="Live total"
+            :title="canEdit ? 'Live total' : 'Bill total'"
             :percent="percent"
             large
           /><button

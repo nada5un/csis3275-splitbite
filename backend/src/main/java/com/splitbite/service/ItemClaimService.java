@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.NoSuchElementException;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.splitbite.entity.*;
 import com.splitbite.repository.*;
@@ -15,6 +16,7 @@ import java.util.Comparator;
 import java.util.Map;
 
 @Service
+@Transactional(readOnly = true)
 public class ItemClaimService {
 
     private final BillService billService;
@@ -35,9 +37,13 @@ public class ItemClaimService {
     }
 
     private BillItem getValidItem(String code, Long itemId) {
+        return getValidItem(code, itemId, false);
+    }
+
+    private BillItem getValidItem(String code, Long itemId, boolean lock) {
         Bill bill = billService.getBillByShareCode(code);
 
-        BillItem item = itemRepository.findById(itemId)
+        BillItem item = (lock ? itemRepository.findForUpdate(itemId) : itemRepository.findById(itemId))
                 .orElseThrow(() ->
                     new NoSuchElementException("Item not found"));
 
@@ -48,10 +54,11 @@ public class ItemClaimService {
         return item;
     }
 
+    @Transactional
     public ItemClaim claimItem(
             String code, Long itemId, Long participantId) {
 
-        BillItem item = getValidItem(code, itemId);
+        BillItem item = getValidItem(code, itemId, true);
 
         Participant participant = participantRepository
                 .findById(participantId)
@@ -79,10 +86,11 @@ public class ItemClaimService {
         return claimRepository.findByItem_Id(itemId);
     }
 
+    @Transactional
     public void unclaimItem(
             String code, Long itemId, Long participantId) {
 
-        getValidItem(code, itemId);
+        getValidItem(code, itemId, true);
 
         ItemClaim claim = claimRepository
                 .findByItem_IdAndParticipant_Id(itemId, participantId)

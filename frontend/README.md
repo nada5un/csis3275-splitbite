@@ -1,6 +1,6 @@
 # SplitBite frontend
 
-Vue 3 + Vue Router implementation of the supplied landing, create, join, and bill-workspace screenshots. Includes the original `utensils-crossed.svg` logo and animated green wordmark. Backend source files are unchanged.
+Vue 3 + Vue Router implementation of the supplied landing, create, join, and bill-workspace screenshots. Includes the original `utensils-crossed.svg` logo and animated green wordmark. Live bills use backend-enforced host and participant keys; see [access and storage instructions](../ACCESS.md).
 
 ## Run
 
@@ -43,7 +43,7 @@ A newly created bill goes directly to Items. A creator enters their name when fi
 - **Items:** empty receipt, item count, Add Item / Add first item, name and unit-price validation, quantity controls, line total, Save & add another, editing, deletion confirmation, success messages, and recalculated totals. Continue is disabled until an item exists.
 - **Scan receipt:** choose an English receipt photo, run local OCR, review/edit the detected name, unit price, and quantity, exclude/remove rows, add missing rows, and save selected items. Photos are never automatically added to the bill.
 - **Sharing:** copy the code or a join link. Copy failures show a message instead of claiming success.
-- **Join Bill:** screenshot-based desktop and mobile form, six-character code and name validation, uppercase/space normalization including pasted codes, sample-code shortcut, pending state, and inline server errors. Live joins load the bill before registering a participant. Rejoining with the same name reuses this browser's saved participant only after the server confirms its ID and name. Leaving the form cancels its pending request. Unknown codes never fall back to a demo.
+- **Join Bill:** screenshot-based desktop and mobile form, six-character code and name validation, uppercase/space normalization including pasted codes, sample-code shortcut, pending state, and inline server errors. Live joins load the bill before registering a participant. Rejoining reuses this tab’s participant only after the server verifies its private key at /participants/me; public names and IDs are not identity proof. Leaving the form cancels its pending request. Unknown codes never fall back to a demo.
 - **Tax & Tip:** enter the receipt's tax amount, choose 10/15/18/20% of the pre-tax subtotal, or enter a custom amount. The live preview updates immediately. Changes save on Continue or a tab/route change; failed saves keep the draft and stop navigation.
 - **Claim:** join by name if needed, select/unselect food, share an item with existing claimants, All/Mine/Unclaimed filters, assignment progress, owner avatars, and a sticky personal-subtotal/summary bar.
 - **My split:** food portions, proportional tax and tip, CAD total, copyable text, and links back to selection or Everyone.
@@ -65,19 +65,27 @@ Load a sample bill starts a fresh local “Dinner at Jinya” with Sally, Alex, 
 
 The sample code `A7K92B` is labelled as a demo. Enter it on Join Bill with any name, or use the sample-code shortcut. Joining the sample preserves its existing items and claims; an existing sample name is reused, while a new name adds a participant. Sample changes stay in this browser, survive refresh when browser storage is available, and never create or join a live backend bill. Sample share links open `/join/A7K92B`; they do not synchronize demo changes between devices. The separate Load a sample bill action on Create resets the demo.
 
-## Existing backend integration
+## Backend integration
 
 `src/services/workspace.js` uses the existing bill, item, participant, claim, charges, and summary endpoints. Live participant totals and rounding come from the backend summary. The demo uses a cent-based local calculation with largest-remainder allocation, including a bucket for unclaimed food.
 
 The backend stores tax and tip **amounts**, not the chosen tip mode. The browser remembers its percentage/custom preference. Adding, editing, or deleting a receipt line reapplies this browser's percentage choice through the existing charges endpoint; a failed recalculation is shown separately from a successfully saved item.
 
-The existing item-delete endpoint does not cascade claims. The frontend removes the item's claims through the existing unclaim endpoints before deleting the line. If the delete sequence fails, it attempts to restore removed claims and refreshes the bill. These calls are separate requests; atomic deletion would require a backend transaction, which is outside this frontend-only change.
+The host-only item-delete endpoint removes claims and the receipt row atomically. The frontend sends one authorized DELETE and never impersonates other claimants.
+
+## Host access and recovery
+
+Creating a bill stores its private host key in that tab. Guests can read items and charges but cannot edit them, open OCR or delete items. Copy private host link preserves editing access; Share link remains an ordinary guest join link containing only the code.
+
+The host enters their name once on Claim/My split. The server links that participant to the bill. Reopening the private host link restores the same name, ID and selections, including the header and Overview’s (you) label. Its secret fragment is removed from the address bar. Keep this link private.
+
+For older unlinked profiles, refresh the original host tab once while it still has both valid keys. The server verifies both before linking the existing profile, preserving selections. A public display name alone is never used for recovery. See [ACCESS.md](../ACCESS.md) for startup, persistence and API details.
 
 ## Participant identity across tabs
 
 The active participant is stored in `sessionStorage` per bill and per tab. Refreshing or navigating within that tab keeps the person. Opening a share link and joining as somebody else changes only that tab; bill contents and claims remain shared. A duplicated tab may initially inherit a browser-provided copy of the opener's session, but later joins remain independent. Closing a tab can require joining again. If storage is blocked, identity lasts only in memory until reload.
 
-The old shared `localStorage` participant pointer is deliberately ignored because it may already have been overwritten by another person. This update cannot infer or automatically restore an identity that was already lost. Claims are not deleted or reassigned by this change. Live identities continue to be validated against the bill's participant list; this is UI identity handling, not server-side authentication.
+The old shared `localStorage` participant pointer is deliberately ignored because it may already have been overwritten by another person. This update cannot infer or automatically restore an identity that was already lost. Claims are not deleted or reassigned by this change. Live identities are verified using private keys and the backend enforces ownership of claim writes.
 
 ## Receipt scanning
 
@@ -99,7 +107,7 @@ Browser checks include a generated English test receipt and the supplied photogr
 
 ## Verification
 
-- Production build and 56 automated tests pass (`npm test`): five money tests, four deletion/recovery tests, eight join tests, 15 receipt tests, 13 tax/import tests, six screen-photo tests, and five participant-session tests. Tax tests cover component sums, percentages vs amounts, aggregate/deduplicated tax, missing/zero/conflicting values, tax validation, menu-first save order, partial menu failures, and tax-only retries. Receipt tests cover metadata exclusion, quantity/line-total preservation, non-divisible quantities, digit corrections, duplicates, malformed/negative amounts, review validation, partial save/retry, file restrictions, trailing border noise, spatial column pairing, selecting reads using printed subtotals, avoiding fabricated price corrections, zero subtotals, and lighting normalization. Join tests cover normalization, validation before network calls, bill lookup before participant creation, unknown codes, verified participant reuse, stale identities, cancellation signals, and participant-create failures. Money tests cover odd-cent item sharing, proportional unallocated charges, zero-food charges, large allocation products, and reconciliation across multiple share counts. Deletion tests cover request order, restoring claims after failure, partial unclaim failure, and reporting failed recovery.
+- Production build and 65 frontend tests pass (`npm test`): calculations, authorized joins, per-tab credentials, host-link recovery, older-profile binding with both keys, single-request deletion, OCR/image processing and item/tax import. Ten backend tests cover API permissions, linked host recovery without duplicates, key non-disclosure, atomic deletion, concurrent duplicate claims and file-database reopen; see ACCESS.md.
 - All five bill screens were checked at 320, 390, 768, and 1171px: no page-level horizontal overflow and no browser warnings/errors in the demo.
 - Browser checks cover item quantity/line totals, Save & add another with focus reset, item edit, deletion/cancel, custom and percentage charges, save-on-navigation, filters, shared claim/unclaim, personal-summary copy, all-claimed totals, and persistence on refresh.
 - An unchanged copy of the existing Spring Boot backend was compiled and run in a temporary directory for live API checks. Two separate browser origins joined the same bill as Tom and Alex, shared an item, and reconciled $7.76 + $43.94 = $51.70. Live item edit and deletion of an item shared by both people also passed. The one-person partially assigned case matches the screenshots: Tom $15.51, unallocated $36.19.
@@ -126,7 +134,9 @@ Browser checks include a generated English test receipt and the supplied photogr
 - `src/components/ReceiptPhotoAdjuster.vue`, `src/services/receiptPhoto.js`: local photo adjustment UI and canvas preparation.
 - `src/domain/participantSession.js`: isolated per-tab participant persistence.
 - `scripts/prepare-ocr.mjs`: self-hosted worker/runtime preparation.
-- `src/state/session.js`: browser participant identity and local persistence.
+- `src/state/session.js`: per-tab private host/participant credentials and shared demo/preferences.
+- `src/domain/billAccess.js`, `workspaceIdentity.js`: host-link and verified identity recovery.
+- `src/services/billCredentials.js`: endpoint-specific credential headers.
 - `src/views/CreateBillView.vue`, `JoinBillView.vue`: entry pages.
 - `src/router/index.js`: routes and page titles.
 - `src/assets/main.css`: shared responsive styles.

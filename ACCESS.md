@@ -1,0 +1,79 @@
+# Private access and persistent storage
+
+## Run
+
+Use Java 25 and the existing Maven wrapper. Start consistently from `backend/`:
+
+```sh
+cd backend
+./mvnw spring-boot:run
+```
+
+The default is `jdbc:h2:file:./data/splitbite`, creating `backend/data/splitbite.mv.db` when started from that directory. Bills, participants, claims, charges and permission hashes survive restarts. Keep this working directory stable, or set `SPLITBITE_DB_URL=jdbc:h2:file:/absolute/path/splitbite-data/splitbite`. Run one backend against each local H2 file. Stop it before copying the database for backup. Database files are ignored by Git. The H2 web console is disabled by default.
+
+An older in-memory process's data is not automatically migrated; stopping that process loses its memory data. Records created before private keys existed cannot acquire keys based only on public names. Deployment needs a persistent volume/database, rather than an ephemeral hosting filesystem.
+
+Start the frontend with Node 22.18+ or 24.12+:
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+Vite proxies `/api` to port 8080 by default. Set `API_PROXY_TARGET` to use another backend. Restart Vite after changing that setting. Restart the backend after these backend source changes; this code requires the new API routes.
+
+## Access rules
+
+| Action | Required proof |
+| --- | --- |
+| Create bill | None; returns a one-time `hostToken` |
+| Join bill | Share code and name; returns a one-time `participantToken` |
+| Read bill/items/people/claims/summary | Share code |
+| Add/edit/delete items; update charges | `X-Host-Token` |
+| Claim/unclaim | `X-Participant-Token`, matching the requested participant ID |
+
+Keys contain 256 random bits. Only SHA-256 hashes are stored in the database. Public reads return neither keys nor hashes. Host access does not permit modifying another participant's selections. Deleting a receipt line removes its claims atomically in the server transaction; the client never impersonates claimants.
+
+Additional endpoints:
+
+- `GET /api/bills/{code}/access`: verifies the optional host key; only the verified host receives their linked participant profile.
+- `GET /api/bills/{code}/participants/me`: verifies a participant key.
+- `POST /api/bills/{code}/host-participant`: safely links an older host profile using both the host key and that participant's key, with `participantId` in the body.
+
+POST participants with a valid host header registers the creator's name once and links that participant to the bill. A repeated host registration with the same name reuses the same ID. A different name cannot silently replace the linked host.
+
+## Host link and identity recovery
+
+The frontend stores host and participant keys per bill in `sessionStorage`, separately for each tab. Refresh keeps the identity. Another tab joining as Tom does not replace Sally's identity.
+
+**Share link** contains only the bill's share code and opens the guest join form. **Copy private host link** includes the host key in a URL fragment. Keep it private; possession grants editing access. The fragment is removed from the address bar after the key is saved in that tab.
+
+The creator enters their display name once on Claim/My split. Afterward, reopening the private host link restores their name, original participant ID and selections, including the header, personal summary and Overview's `(you)` marker. Before the creator has registered a name, the link restores editing but still asks for that first name registration.
+
+For bills from the earlier unlinked-host implementation, refresh the original host tab once while it still has the participant key. The server verifies both keys before linking that existing ID; selections are preserved. If the original proof is gone, the server cannot safely guess the host from a public name or the participant order. Guest tabs without host access remain independent.
+
+Closing a guest tab can lose its private credential and require joining as a new participant. Keep the host link to restore creator access after closing its tab. Keys do not currently expire or support revocation/account recovery. Deployed traffic must use HTTPS. Share codes grant read access, so rate limits, backup/retention policy and deployment/network QA remain separate work.
+
+## Minimal API check (PowerShell)
+
+```powershell
+$base = "http://localhost:8080/api"
+$bill = Invoke-RestMethod "$base/bills" -Method POST -ContentType "application/json" -Body '{"name":"Dinner"}'
+$code = $bill.shareCode
+$hostHeaders = @{ "X-Host-Token" = $bill.hostToken }
+$item = Invoke-RestMethod "$base/bills/$code/items" -Method POST -Headers $hostHeaders -ContentType "application/json" -Body '{"name":"Ramen","price":12.00,"quantity":1}'
+$sally = Invoke-RestMethod "$base/bills/$code/participants" -Method POST -Headers $hostHeaders -ContentType "application/json" -Body '{"name":"Sally"}'
+$personalHeaders = @{ "X-Participant-Token" = $sally.participantToken }
+Invoke-RestMethod "$base/bills/$code/items/$($item.id)/claims" -Method POST -Headers $personalHeaders -ContentType "application/json" -Body (@{ participantId = $sally.id } | ConvertTo-Json)
+Invoke-RestMethod "$base/bills/$code/charges" -Method PUT -Headers $hostHeaders -ContentType "application/json" -Body '{"tax":0.60,"tipPercent":15}'
+Invoke-RestMethod "$base/bills/$code/summary"
+```
+
+Expected grand total: $14.40. Do not paste these private keys into ordinary guest links.
+
+## Tests
+
+Run `./mvnw test` from `backend/` (Windows: `.\mvnw.cmd test`). Ten tests cover startup; host/guest/cross-bill permissions; private-key/hash non-disclosure; host profile recovery without duplicate people; older-profile binding; claimed-item deletion; concurrent duplicate claims; item precision; and real file-database close/reopen across application contexts. Tests use isolated memory/temporary databases.
+
+Run `npm test` from `frontend/` (65 tests), then `npm run build`. Tests cover calculations, secure rejoining, per-tab credentials, host-link recovery, legacy linking with both keys, deletion, receipt parsing and item/tax import failures.

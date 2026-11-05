@@ -19,6 +19,7 @@ import com.splitbite.repository.ItemClaimRepository;
 import com.splitbite.repository.ParticipantRepository;
 
 @Service
+@org.springframework.transaction.annotation.Transactional(readOnly = true)
 public class BillSummaryService {
 
     private final BillService billService;

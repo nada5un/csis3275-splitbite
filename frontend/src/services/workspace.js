@@ -1,8 +1,15 @@
 import axios from 'axios'
 import { SAMPLE_SHARE_CODE } from '../domain/joinBill.js'
+import { resolveWorkspaceIdentity } from '../domain/workspaceIdentity.js'
 import { deleteReceiptItem } from './deleteReceiptItem.js'
 import { cents, summarize } from '../domain/money'
-import { readSaved, save } from '../state/session'
+import {
+  readSaved,
+  readParticipant,
+  readHostToken,
+  save,
+} from '../state/session'
+import { hostOptions, participantOptions } from './billCredentials.js'
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
   timeout: 15000,
@@ -109,11 +116,17 @@ export async function loadWorkspace(code, isDemo) {
       summary: summarize(data.bill, data.items, data.participants, data.claims),
     }
   }
-  const [bill, items, participants, summary] = await Promise.all([
+  const [bill, items, participants, summary, session] = await Promise.all([
     api.get(path(code)),
     api.get(`${path(code)}/items`),
     api.get(`${path(code)}/participants`),
     api.get(`${path(code)}/summary`),
+    resolveWorkspaceIdentity(
+      api,
+      path(code),
+      readParticipant(code),
+      readHostToken(code),
+    ),
   ])
   const entries = await Promise.all(
     items.data.map(async (item) => [
@@ -123,6 +136,8 @@ export async function loadWorkspace(code, isDemo) {
   )
   return {
     bill: bill.data,
+    canEdit: session.canEdit,
+    identity: session.identity,
     items: items.data,
     participants: participants.data,
     summary: summary.data,
@@ -151,8 +166,9 @@ export async function saveItem(code, isDemo, item) {
     })
     return
   }
-  if (item.id) await api.put(`${path(code)}/items/${item.id}`, body)
-  else await api.post(`${path(code)}/items`, body)
+  if (item.id)
+    await api.put(`${path(code)}/items/${item.id}`, body, hostOptions(code))
+  else await api.post(`${path(code)}/items`, body, hostOptions(code))
 }
 export async function deleteItem(code, isDemo, id) {
   if (isDemo) {
@@ -162,7 +178,7 @@ export async function deleteItem(code, isDemo, id) {
     })
     return
   }
-  await deleteReceiptItem(api, `${path(code)}/items/${id}`)
+  await deleteReceiptItem(api, `${path(code)}/items/${id}`, hostOptions(code))
 }
 
 export async function setCharges(
@@ -184,10 +200,14 @@ export async function setCharges(
       data.preference = { percent }
     })
   else
-    await api.put(`${path(code)}/charges`, {
-      tax: Number(tax),
-      ...(percent === null ? { tip } : { tipPercent: percent }),
-    })
+    await api.put(
+      `${path(code)}/charges`,
+      {
+        tax: Number(tax),
+        ...(percent === null ? { tip } : { tipPercent: percent }),
+      },
+      hostOptions(code),
+    )
   save(`splitbite-charges:${code}`, { percent })
 }
 export async function addParticipant(code, isDemo, name) {
@@ -202,8 +222,13 @@ export async function addParticipant(code, isDemo, name) {
     })
     return person
   }
-  return (await api.post(`${path(code)}/participants`, { name: name.trim() }))
-    .data
+  return (
+    await api.post(
+      `${path(code)}/participants`,
+      { name: name.trim() },
+      hostOptions(code),
+    )
+  ).data
 }
 export async function toggleClaim(
   code,
@@ -222,6 +247,12 @@ export async function toggleClaim(
     return
   }
   const url = `${path(code)}/items/${itemId}/claims`
-  if (alreadyClaimed) await api.delete(`${url}/${person.id}`)
-  else await api.post(url, { participantId: person.id })
+  if (alreadyClaimed)
+    await api.delete(`${url}/${person.id}`, participantOptions(code, person))
+  else
+    await api.post(
+      url,
+      { participantId: person.id },
+      participantOptions(code, person),
+    )
 }

@@ -1,6 +1,8 @@
 // Bill data can be shared across tabs; the person operating each tab cannot.
 // Do not migrate the old localStorage pointer: another tab may have overwritten
 // it already, so it is not evidence of this tab's participant identity.
+import { isAccessToken } from './billAccess.js'
+
 export function createParticipantSession(storage = () => sessionStorage) {
   const memory = new Map()
   const keyFor = (code) => `splitbite-tab-person:${String(code).toUpperCase()}`
@@ -24,6 +26,8 @@ export function createParticipantSession(storage = () => sessionStorage) {
       if (!valid(person)) throw new Error('Invalid participant identity')
       const key = keyFor(code)
       const identity = { id: person.id, name: person.name }
+      if (isAccessToken(person.participantToken))
+        identity.participantToken = person.participantToken
       memory.set(key, identity)
       try {
         storage().setItem(key, JSON.stringify(identity))

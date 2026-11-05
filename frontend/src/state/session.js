@@ -1,5 +1,6 @@
 import { shallowRef } from 'vue'
 import { createParticipantSession } from '../domain/participantSession.js'
+import { createHostSession } from '../domain/billAccess.js'
 const memory = new Map()
 export function readSaved(key, fallback = null) {
   try {
@@ -18,6 +19,9 @@ export function save(key, value) {
 }
 export const activeParticipant = shallowRef(null)
 const participants = createParticipantSession()
+const hosts = createHostSession()
+export const readHostToken = (code) => hosts.read(code)
+export const rememberHostToken = (code, token) => hosts.remember(code, token)
 export function readParticipant(code) {
   return participants.read(code)
 }

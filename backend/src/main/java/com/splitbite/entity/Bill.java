@@ -6,6 +6,8 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Column;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 @Entity
 public class Bill {
@@ -15,7 +17,13 @@ public class Bill {
     private Long id;
 
     private String name;
+    @Column(nullable = false, unique = true, length = 6)
     private String shareCode;
+    @JsonIgnore
+    @Column(length = 64)
+    private String hostTokenHash;
+    @JsonIgnore
+    private Long hostParticipantId;
     private BigDecimal tax = BigDecimal.ZERO;
     private BigDecimal tip = BigDecimal.ZERO;
 
@@ -30,6 +38,13 @@ public class Bill {
     public Long getId() {
         return id;
     }
+
+    @JsonIgnore
+    public String getHostTokenHash() { return hostTokenHash; }
+    public void setHostTokenHash(String value) { hostTokenHash = value; }
+    @JsonIgnore
+    public Long getHostParticipantId() { return hostParticipantId; }
+    public void setHostParticipantId(Long value) { hostParticipantId = value; }
 
     public String getName() {
         return name;

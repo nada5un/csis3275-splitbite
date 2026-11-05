@@ -9,18 +9,22 @@ import com.splitbite.entity.Bill;
 import com.splitbite.entity.BillItem;
 import com.splitbite.repository.BillItemRepository;
 import java.util.NoSuchElementException;
+import org.springframework.transaction.annotation.Transactional;
+import com.splitbite.repository.ItemClaimRepository;
 
 @Service
 public class BillItemService {
 
     private final BillService billService;
     private final BillItemRepository billItemRepository;
+    private final ItemClaimRepository claims;
 
     public BillItemService(
             BillService billService,
-            BillItemRepository billItemRepository) {
+            BillItemRepository billItemRepository, ItemClaimRepository claims) {
         this.billService = billService;
         this.billItemRepository = billItemRepository;
+        this.claims = claims;
     }
 
     public BillItem addItem(
@@ -36,6 +40,7 @@ public class BillItemService {
         return billItemRepository.save(item);
     }
     
+    @Transactional
     public BillItem updateItem(
             String shareCode,
             Long itemId,
@@ -45,7 +50,7 @@ public class BillItemService {
 
         Bill bill = billService.getBillByShareCode(shareCode);
 
-        BillItem item = billItemRepository.findById(itemId)
+        BillItem item = billItemRepository.findForUpdate(itemId)
                 .orElseThrow(() ->
                     new NoSuchElementException("Item not found"));
 
@@ -61,11 +66,12 @@ public class BillItemService {
         return billItemRepository.save(item);
     }
 
+    @Transactional
     public void deleteItem(String shareCode, Long itemId) {
 
         Bill bill = billService.getBillByShareCode(shareCode);
 
-        BillItem item = billItemRepository.findById(itemId)
+        BillItem item = billItemRepository.findForUpdate(itemId)
                 .orElseThrow(() ->
                     new NoSuchElementException("Item not found"));
 
@@ -73,6 +79,8 @@ public class BillItemService {
             throw new NoSuchElementException("Item not found in this bill");
         }
 
+        claims.deleteAllByItem_Id(itemId);
+        claims.flush();
         billItemRepository.delete(item);
     }
 

@@ -4,12 +4,12 @@
 
 SplitBite is a web-based restaurant bill-splitting application designed initially for British Columbia, Canada. A bill creator enters receipt items and shares a code; guests join by name, claim the food they ordered, split shared dishes, and view itemized amounts including tax and tip. No account, app download, or payment processing is required.
 
-**Current progress:** The core backend APIs and Vue frontend for user stories 1–12 are connected. Receipt OCR (advanced story 13) now runs in the browser, with photo selection, editable review, and selected-item import through the existing API. See [the frontend guide](frontend/README.md) for current screens, OCR limitations, and verification. Backend source files were not changed for these frontend additions.
+**Current progress:** The core backend APIs and Vue frontend for user stories 1–12 and receipt OCR (story 13) are connected. Host-only edits, participant-owned claims, host identity recovery and file-backed database storage are implemented. See [access and storage instructions](ACCESS.md) for the current API credential requirements, startup, recovery and tests, and [the frontend guide](frontend/README.md) for screens and OCR.
 
 ## Technology stack
 
 - **Backend:** Java 25, Spring Boot, Maven, Spring Web, Spring Data JPA, Validation
-- **Database:** H2 (in-memory for development)
+- **Database:** H2 (file-backed locally; isolated memory/temporary databases for tests)
 - **Frontend:** Vue 3 + Vue Router + Vite, Tesseract.js for local receipt OCR
 - **Development:** Eclipse, VS Code, Windows PowerShell
 
@@ -49,19 +49,19 @@ csis3275-splitbite/
 Configured in `backend/src/main/resources/application.properties`:
 
 ```properties
-spring.datasource.url=jdbc:h2:mem:splitbite
+spring.datasource.url=${SPLITBITE_DB_URL:jdbc:h2:file:./data/splitbite}
 spring.datasource.driver-class-name=org.h2.Driver
 spring.datasource.username=sa
 spring.datasource.password=
 spring.jpa.hibernate.ddl-auto=update
-spring.jpa.show-sql=true
-spring.h2.console.enabled=true
+spring.jpa.show-sql=false
+spring.h2.console.enabled=false
 spring.h2.console.path=/h2-console
 ```
 
-Visit `http://localhost:8080/h2-console`, enter JDBC URL `jdbc:h2:mem:splitbite`, username `sa`, and leave the password blank.
+Start from `backend/` to keep the file at `backend/data/splitbite.mv.db`, or configure an absolute `SPLITBITE_DB_URL`. The web console is disabled by default. Database files are ignored by Git.
 
-**Important:** The H2 database is **in memory**. Restarting the backend clears all bills, items, participants, and claims. Recreate test data after each restart.
+Bills, claims, charges and permission hashes now survive restarts. Data from an older in-memory process is not automatically migrated. See [ACCESS.md](ACCESS.md) for backup, working-directory and deployment storage details.
 
 ## Data model
 
@@ -97,6 +97,8 @@ Base URL: `http://localhost:8080/api`
 | GET | `/bills/{shareCode}/summary` | Get overall and per-participant totals |
 
 ## API testing — Windows PowerShell
+
+The examples below predate private keys. Use the [current authorized API example](ACCESS.md#minimal-api-check-powershell). Item/charge writes now require `X-Host-Token`, and claim writes require `X-Participant-Token`; requests without them are intentionally rejected.
 
 > Execute in **PowerShell** (not CMD), while Spring Boot is running. Run blocks in order **in the same terminal session** so `$code`, `$sally`, and other variables are reused. Never manually type a changing share code.
 
@@ -258,7 +260,7 @@ Expected: `fullyAssigned = False`, `unclaimedSubtotal = 10.00`, `unallocatedTax 
 
 ### 8. Delete a receipt item (separate test)
 
-**Use an unclaimed item** for this test. The current implementation has not yet been hardened to cascade/remove existing claims when deleting a claimed item.
+Host-authorized item deletion now removes associated claims in the same server transaction. Supply `X-Host-Token` as shown in ACCESS.md; claimed and unclaimed items are supported.
 
 ```powershell
 $temporaryItem = Invoke-RestMethod `
@@ -306,15 +308,14 @@ SELECT * FROM ITEM_CLAIM;
 ## Known limitations / remaining work
 
 - Receipt OCR supports English JPG/PNG/WebP photos with mandatory user review. Unusual receipt layouts may need manual corrections; see the frontend guide for limits.
-- H2 is ephemeral; persistence beyond restarts requires another database or file-backed configuration.
-- No authentication, session-bound participant identity, or creator-only permissions: APIs should **not** be publicly exposed yet.
-- Claim deletion may be requested using another participant's ID; protect this before deployment.
-- The frontend removes claims before deleting an item and attempts recovery on failure. Atomic deletion still requires backend transaction handling.
+- Local H2 files persist; deployment requires a durable database or volume and a backup/retention policy.
+- Anonymous access keys enforce host edits and personal claims. Production deployment still needs HTTPS and rate limits; keys do not currently expire or support revocation/account recovery.
+- A host link restores the linked host's own profile, not another guest's selections. Older unlinked profiles require both original keys once; see ACCESS.md.
 - Validation is incomplete; monetary precision, excessively large inputs, malformed JSON, and concurrent claim requests need additional hardening.
-- Share-code generation currently checks for collisions in code but does not enforce a database unique constraint; consider adding it.
+- Share codes have a database unique constraint; public read access still relies on possession of the code.
 - Percentage-based tip is stored as a computed amount. This frontend remembers the selected mode and reapplies it after item changes; other API clients must do the same or the backend must store the mode.
 - Current implementation divides a **whole receipt row** (`price × quantity`) among claimants. Per-unit assignment for items with quantity > 1 would require additional modeling.
-- The frontend has 56 automated tests plus browser checks, including menu and tax recognition from the supplied photographed receipt. Backend automated integration tests and deployment remain separate work.
+- The frontend has 65 automated tests. Ten backend tests cover API access, identity recovery, deletion, concurrency and file-database restart persistence. Deployment and physical two-phone QA remain separate work.
 
 ## Git workflow
 
