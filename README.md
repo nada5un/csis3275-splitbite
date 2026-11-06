@@ -9,11 +9,13 @@ SplitBite is a web-based restaurant bill-splitting application designed initiall
 ## Technology stack
 
 - **Backend:** Java 25, Spring Boot, Maven, Spring Web, Spring Data JPA, Validation
-- **Database:** H2 (file-backed locally; isolated memory/temporary databases for tests)
+- **Database:** H2 locally; PostgreSQL for deployment; isolated memory/temporary databases for tests
 - **Frontend:** Vue 3 + Vue Router + Vite, Tesseract.js for local receipt OCR
 - **Development:** Eclipse, VS Code, Windows PowerShell
 
 ## Project structure
+
+For public hosting, see [deployment instructions](DEPLOYMENT.md). The Docker build combines Vue and Spring into one service, with a separate Neon PostgreSQL database and a Free Render configuration.
 
 ```text
 csis3275-splitbite/
@@ -316,7 +318,7 @@ SELECT * FROM ITEM_CLAIM;
 - Share codes have a database unique constraint; public read access still relies on possession of the code.
 - Percentage-based tip is stored as a computed amount. This frontend remembers the selected mode and reapplies it after item changes; other API clients must do the same or the backend must store the mode.
 - Current implementation divides a **whole receipt row** (`price × quantity`) among claimants. Per-unit assignment for items with quantity > 1 would require additional modeling.
-- The frontend has 65 automated tests. Ten backend tests cover API access, identity recovery, deletion, concurrency and file-database restart persistence. Deployment and physical two-phone QA remain separate work.
+- The frontend has 72 automated tests. Fifteen backend tests cover API access, identity recovery, removal, concurrency, file-database persistence and deployment routing. Cloud PostgreSQL/Docker verification and physical two-phone QA are separate from those local tests; see DEPLOYMENT.md.
 
 ## Git workflow
 

@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: splitbite
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeployTrigger: off
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: deploy
+      - key: SPLITBITE_DATABASE_URL
+        sync: false
+      - key: SPLITBITE_DATABASE_USERNAME
+        sync: false
+      - key: SPLITBITE_DATABASE_PASSWORD
+        sync: false

@@ -1,0 +1,16 @@
+.git
+**/node_modules
+**/target
+**/dist
+**/data
+**/*.mv.db
+**/*.trace.db
+**/.env
+**/.env.*
+**/*.log
+**/.DS_Store
+frontend/public/ocr/runtime
+.idea
+.vscode
+.codex
+.agents

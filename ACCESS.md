@@ -96,7 +96,7 @@ Expected grand total: $14.40. Do not paste these private keys into ordinary gues
 
 ## Tests
 
-Run `./mvnw test` from `backend/` (Windows: `.\mvnw.cmd test`). Fourteen tests cover startup; host/guest/cross-bill permissions; private-key/hash non-disclosure; host profile recovery without duplicate people; older-profile binding; claimed-item deletion; concurrent duplicate claims; item precision; real file-database close/reopen; participant removal permissions, key revocation, shared/unallocated recalculation, transaction rollback, and simultaneous claim/removal. Tests use isolated memory/temporary databases.
+Run `./mvnw test` from `backend/` (Windows: `.\mvnw.cmd test`). Fifteen tests cover startup; host/guest/cross-bill permissions; private-key/hash non-disclosure; host profile recovery without duplicate people; older-profile binding; claimed-item deletion; concurrent duplicate claims; item precision; real file-database close/reopen; participant removal permissions, key revocation, shared/unallocated recalculation, transaction rollback, simultaneous claim/removal, and deployment routing. Tests use isolated memory/temporary databases.
 
 Run `npm test` from `frontend/` (72 tests), then `npm run build`. Tests cover calculations, secure rejoining, per-tab credentials, host-link recovery, legacy linking with both keys, deletion, participant removal/recalculation, revoked credential cleanup, receipt parsing, item/tax import failures, amount-only copying, and asynchronous PNG clipboard writes/failures.
 
