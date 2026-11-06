@@ -310,7 +310,7 @@ SELECT * FROM ITEM_CLAIM;
 
 ## Known limitations / remaining work
 
-- Receipt OCR supports English JPG/PNG/WebP photos with mandatory user review. Unusual receipt layouts may need manual corrections; see the frontend guide for limits.
+- Receipt OCR supports English JPG/PNG/WebP and iPhone HEIC/HEIF photos with mandatory user review. Photos are converted and resized locally before OCR. Unusual receipt layouts may need manual corrections; see the frontend guide for limits.
 - Local H2 files persist; deployment requires a durable database or volume and a backup/retention policy.
 - Anonymous access keys enforce host edits and personal claims. Production deployment still needs HTTPS and rate limits; keys do not currently expire or support rotation/account recovery. Removing a participant revokes that person's key.
 - A host link restores the linked host's own profile, not another guest's selections. Older unlinked profiles require both original keys once; see ACCESS.md.
@@ -318,7 +318,7 @@ SELECT * FROM ITEM_CLAIM;
 - Share codes have a database unique constraint; public read access still relies on possession of the code.
 - Percentage-based tip is stored as a computed amount. This frontend remembers the selected mode and reapplies it after item changes; other API clients must do the same or the backend must store the mode.
 - Current implementation divides a **whole receipt row** (`price × quantity`) among claimants. Per-unit assignment for items with quantity > 1 would require additional modeling.
-- The frontend has 72 automated tests. Fifteen backend tests cover API access, identity recovery, removal, concurrency, file-database persistence and deployment routing. Cloud PostgreSQL/Docker verification and physical two-phone QA are separate from those local tests; see DEPLOYMENT.md.
+- The frontend has 74 automated tests. Fifteen backend tests cover API access, identity recovery, removal, concurrency, file-database persistence and deployment routing. Cloud PostgreSQL/Docker verification and physical two-phone QA are separate from those local tests; see DEPLOYMENT.md.
 
 ## Git workflow
 

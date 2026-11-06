@@ -5,15 +5,8 @@ import {
 } from '../domain/receipt.js'
 import { normalizeReceiptPixels } from '../domain/receiptImage.js'
 
-export const MAX_RECEIPT_BYTES = 12 * 1024 * 1024
-export function receiptFileError(file) {
-  if (!file) return 'Choose a receipt photo first.'
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type))
-    return 'Choose a JPG, PNG, or WebP photo. Convert HEIC or PDF files to an image first.'
-  if (!file.size || file.size > MAX_RECEIPT_BYTES)
-    return 'Choose a photo smaller than 12 MB.'
-  return ''
-}
+import { receiptFileError, receiptPhotoSize } from './receiptPhotoInput.js'
+export { MAX_RECEIPT_BYTES, receiptFileError } from './receiptPhotoInput.js'
 
 async function prepareImage(file) {
   const url = URL.createObjectURL(file)
@@ -28,14 +21,10 @@ async function prepareImage(file) {
       throw new Error(
         'This photo is too large. Crop it to just the receipt and try again.',
       )
-    const scale = Math.min(
-      2,
-      2000 / image.naturalWidth,
-      3600 / image.naturalHeight,
-    )
+    const size = receiptPhotoSize(image.naturalWidth, image.naturalHeight)
     const canvas = document.createElement('canvas')
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+    canvas.width = size.width
+    canvas.height = size.height
     const context = canvas.getContext('2d')
     context.fillStyle = 'white'
     context.fillRect(0, 0, canvas.width, canvas.height)

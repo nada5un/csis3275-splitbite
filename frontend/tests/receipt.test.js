@@ -112,7 +112,7 @@ test('import stops on a failed save and retry sends only unconfirmed rows', asyn
 test('unsupported, empty and oversized receipt files fail before OCR starts', () => {
   assert.equal(receiptFileError({ type: 'image/jpeg', size: 1000 }), '')
   assert.match(receiptFileError({ type: 'application/pdf', size: 1000 }), /JPG/)
-  assert.match(receiptFileError({ type: 'image/heic', size: 1000 }), /HEIC/)
+  assert.equal(receiptFileError({ type: 'image/heic', size: 1000 }), '')
   assert.match(
     receiptFileError({ type: 'image/png', size: 13 * 1024 * 1024 }),
     /12 MB/,

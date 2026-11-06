@@ -6,6 +6,7 @@ import { receiptTaxCents, validReceiptItem } from '../domain/receipt.js'
 import { importReceipt } from '../domain/receiptImport.js'
 import { money } from '../domain/money.js'
 import { receiptFileError, recognizeReceipt } from '../services/receiptOcr.js'
+import { prepareReceiptPhoto } from '../services/receiptPhotoInput.js'
 
 const props = defineProps({
   busy: Boolean,
@@ -114,7 +115,7 @@ function onCancel(event) {
   event.preventDefault()
   close()
 }
-function choose(event) {
+async function choose(event) {
   const photo = event.target.files?.[0]
   if (!photo) return
   error.value = receiptFileError(photo)
@@ -123,14 +124,30 @@ function choose(event) {
     return
   }
   releasePhoto()
-  file.value = photo
-  originalFile.value = photo
-  preview.value = URL.createObjectURL(photo)
   rows.value = []
   rawText.value = ''
   receiptSubtotal.value = null
   resetTax()
   savedCount.value = 0
+  const current = ++version
+  stage.value = 'preparing'
+  status.value = 'Preparing your photo…'
+  try {
+    const prepared = await prepareReceiptPhoto(photo)
+    if (current !== version) return
+    file.value = prepared
+    originalFile.value = prepared
+    preview.value = URL.createObjectURL(prepared)
+  } catch (cause) {
+    if (current !== version) return
+    error.value = cause.message
+  } finally {
+    if (current === version) {
+      stage.value = 'choose'
+      status.value = ''
+      event.target.value = ''
+    }
+  }
 }
 function applyAdjustment(photo) {
   if (preview.value) URL.revokeObjectURL(preview.value)
@@ -277,7 +294,7 @@ defineExpose({ open })
         <p class="muted">A little less typing. You check the details.</p>
       </div>
     </div>
-    <template v-if="stage === 'choose' || stage === 'reading'">
+    <template v-if="['choose', 'preparing', 'reading'].includes(stage)">
       <div class="scan-upload" :class="{ 'has-photo': preview }">
         <img v-if="preview" :src="preview" alt="Selected receipt photo" />
         <template v-else
@@ -289,20 +306,20 @@ defineExpose({ open })
         >
         <label
           class="button button-secondary scan-file-label"
-          :class="{ disabled: stage === 'reading' }"
+          :class="{ disabled: stage !== 'choose' }"
         >
           {{ preview ? 'Choose another photo' : 'Choose photo' }}
           <input
             ref="fileInput"
             type="file"
-            accept="image/jpeg,image/png,image/webp"
+            accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
             aria-label="Receipt photo"
-            :disabled="stage === 'reading'"
+            :disabled="stage !== 'choose'"
             @change="choose"
           />
         </label>
         <p class="muted scan-small">
-          JPG, PNG or WebP · up to 12 MB · English receipts
+          JPG, PNG, WebP or HEIC · up to 12 MB · English receipts
         </p>
         <template v-if="preview && stage === 'choose'">
           <button
@@ -330,7 +347,7 @@ defineExpose({ open })
         </template>
       </div>
       <div
-        v-if="stage === 'reading'"
+        v-if="stage === 'reading' || stage === 'preparing'"
         class="scan-progress"
         role="status"
         aria-live="polite"
@@ -573,7 +590,7 @@ defineExpose({ open })
     </div>
     <p v-if="error" class="scan-error" role="alert">{{ error }}</p>
     <div v-if="stage !== 'adjust'" class="scan-actions">
-      <template v-if="stage === 'reading'"
+      <template v-if="stage === 'reading' || stage === 'preparing'"
         ><button
           class="button button-secondary"
           type="button"
