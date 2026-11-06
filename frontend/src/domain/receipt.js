@@ -1,3 +1,4 @@
+import { groceryReceipt } from './groceryReceipt.js'
 // OCR proposes receipt rows; the user reviews every amount before anything is saved.
 const nonItem =
   /^(?:sub[\s-]*total|total|grand\s*total|balance|amount\s*(?:due|paid)|tax|gst|pst|hst|qst|tip|gratuity|service\s*charge|discount|coupon|change|cash|visa|master\s*card|amex|debit|credit|payment|tender|paid|savings|rounding|receipt|invoice|order|table|guest|server|cashier|tel|phone|date|time|thank|welcome|www\.|https?:)/i
@@ -37,7 +38,8 @@ export function extractReceiptTax(text) {
     // A percentage is never a tax amount. Only use printed monetary values.
     const match = [...line.matchAll(moneyPattern)]
       .filter(
-        (value) => !/^\s*%/.test(line.slice(value.index + value[0].length)),
+        (value) =>
+          !/^\s*%/.test(line.slice(value.index + value[0].length)),
       )
       .at(-1)
     if (!match || match.index < label[0].length) {
@@ -158,7 +160,14 @@ export function parseReceipt(text) {
       source: line,
     })
   }
-  return { items, skipped, receiptSubtotal, tax: extractReceiptTax(text) }
+  const grocery = groceryReceipt(text)
+  return {
+    items,
+    skipped,
+    ...grocery,
+    receiptSubtotal,
+    tax: extractReceiptTax(text),
+  }
 }
 
 // Sparse/column layouts may put each price in a separate text block. Pair words
@@ -202,8 +211,10 @@ export function receiptLinesFromTsv(tsv) {
     }
     group.words.push(word)
     group.center =
-      group.words.reduce((sum, item) => sum + item.y + item.height / 2, 0) /
-      group.words.length
+      group.words.reduce(
+        (sum, item) => sum + item.y + item.height / 2,
+        0,
+      ) / group.words.length
     group.height = Math.min(group.height, word.height)
   }
   return groups
@@ -219,12 +230,14 @@ export function receiptLinesFromTsv(tsv) {
 
 export function selectReceiptRead(scans) {
   const reads = scans.flatMap((scan) =>
-    [scan.text, receiptLinesFromTsv(scan.tsv)].filter(Boolean).map((text) => ({
-      ...parseReceipt(text),
-      text,
-      confidence: Number(scan.confidence) || 0,
-      recheckedPrices: scan.recheckedPrices || [],
-    })),
+    [scan.text, receiptLinesFromTsv(scan.tsv)]
+      .filter(Boolean)
+      .map((text) => ({
+        ...parseReceipt(text),
+        text,
+        confidence: Number(scan.confidence) || 0,
+        recheckedPrices: scan.recheckedPrices || [],
+      })),
   )
   // Use an amount actually read next to SUBTOTAL, not an inferred correction.
   const subtotals = reads.filter((read) => read.receiptSubtotal !== null)
@@ -273,7 +286,9 @@ export function selectReceiptRead(scans) {
     ...best,
     items: best.items.map((row) => ({
       ...row,
-      note: best.recheckedPrices?.some((price) => row.source.includes(price))
+      note: best.recheckedPrices?.some((price) =>
+        row.source.includes(price),
+      )
         ? 'Price re-read from a close-up. Check the decimal point against the photo.'
         : row.note,
     })),
@@ -285,7 +300,8 @@ export function selectReceiptRead(scans) {
             tax.needsReview ||
             taxReads.some(
               (read) =>
-                !read.tax.needsReview && read.tax.totalCents !== tax.totalCents,
+                !read.tax.needsReview &&
+                read.tax.totalCents !== tax.totalCents,
             ),
         }
       : null,
@@ -348,6 +364,7 @@ export async function importReceiptItems(rows, save, saved) {
       name: row.name.trim(),
       price: Number(row.price),
       quantity: Number(row.quantity),
+      ...(Object.hasOwn(row, 'taxRate') ? { taxRate: row.taxRate } : {}),
     })
     saved(row)
   }

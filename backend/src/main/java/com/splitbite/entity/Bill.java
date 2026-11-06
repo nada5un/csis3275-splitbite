@@ -25,6 +25,8 @@ public class Bill {
     @JsonIgnore
     private Long hostParticipantId;
     private BigDecimal tax = BigDecimal.ZERO;
+    private String taxMode;
+    private Boolean taxReviewRequired;
     private BigDecimal tip = BigDecimal.ZERO;
 
     public Bill() {
@@ -57,6 +59,10 @@ public class Bill {
     public BigDecimal getTax() {
         return tax;
     }
+    public String getTaxMode() { return taxMode == null ? "PROPORTIONAL" : taxMode; }
+    public void setTaxMode(String value) { taxMode = value; }
+    public boolean isTaxReviewRequired() { return Boolean.TRUE.equals(taxReviewRequired); }
+    public void setTaxReviewRequired(boolean value) { taxReviewRequired = value; }
 
     public BigDecimal getTip() {
         return tip;

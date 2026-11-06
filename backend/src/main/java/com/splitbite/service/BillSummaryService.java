@@ -66,11 +66,13 @@ public class BillSummaryService {
             BigDecimal unallocatedTax,
             BigDecimal unallocatedTip,
             BigDecimal unallocatedTotal,
+            boolean taxNeedsReview,
             List<ParticipantSummary> participants) {}
 
     private static class PersonTotal {
         Participant participant;
         long foodCents = 0;
+        long taxCents = 0;
         List<ItemDetail> items = new ArrayList<>();
 
         PersonTotal(Participant participant) {
@@ -147,7 +149,23 @@ public class BillSummaryService {
         Bill bill = billService.getBillByShareCode(shareCode);
 
         List<BillItem> items =
-                itemRepository.findByBill_Id(bill.getId());
+                itemRepository.findByBill_Id(bill.getId()).stream()
+                .sorted(Comparator.comparing(BillItem::getId)).toList();
+        boolean itemized = "ITEMIZED".equals(bill.getTaxMode());
+        long taxCents = toCents(bill.getTax());
+        long[] itemWeights = new long[items.size() + 1];
+        boolean taxNeedsReview = itemized && (bill.isTaxReviewRequired() || items.stream().anyMatch(i -> i.getTaxRate() == null));
+        if (itemized && !taxNeedsReview) {
+            for (int i = 0; i < items.size(); i++) {
+                var item = items.get(i);
+                itemWeights[i] = Math.multiplyExact(toCents(item.getPrice().multiply(BigDecimal.valueOf(item.getQuantity()))),
+                        item.getTaxRate().movePointRight(2).longValueExact());
+            }
+            taxNeedsReview = taxCents > 0 && java.util.Arrays.stream(itemWeights).allMatch(w -> w == 0);
+        }
+        if (taxNeedsReview) java.util.Arrays.fill(itemWeights, 0);
+        long[] itemTaxes = itemized ? allocate(taxCents, itemWeights) : new long[items.size() + 1];
+        long unallocatedItemTax = itemTaxes[items.size()];
 
         List<Participant> participants =
                 participantRepository.findByBill_Id(bill.getId())
@@ -164,7 +182,8 @@ public class BillSummaryService {
         long subtotalCents = 0;
         long unclaimedCents = 0;
 
-        for (BillItem item : items) {
+        for (int itemIndex = 0; itemIndex < items.size(); itemIndex++) {
+            BillItem item = items.get(itemIndex);
 
             long itemCents = toCents(
                     item.getPrice().multiply(
@@ -182,6 +201,7 @@ public class BillSummaryService {
             if (claims.isEmpty()) {
                 unclaimedCents = Math.addExact(
                         unclaimedCents, itemCents);
+                unallocatedItemTax = Math.addExact(unallocatedItemTax, itemTaxes[itemIndex]);
                 continue;
             }
 
@@ -203,6 +223,8 @@ public class BillSummaryService {
 
                 person.foodCents = Math.addExact(
                         person.foodCents, portion);
+                person.taxCents += itemTaxes[itemIndex] / claims.size()
+                        + (i < itemTaxes[itemIndex] % claims.size() ? 1 : 0);
 
                 person.items.add(new ItemDetail(
                         item.getId(),
@@ -220,10 +242,13 @@ public class BillSummaryService {
 
         weights[people.size()] = unclaimedCents;
 
-        long taxCents = toCents(bill.getTax());
         long tipCents = toCents(bill.getTip());
 
-        long[] taxes = allocate(taxCents, weights);
+        long[] taxes = itemized ? new long[weights.length] : allocate(taxCents, weights);
+        if (itemized) {
+            for (int i = 0; i < people.size(); i++) taxes[i] = people.get(i).taxCents;
+            taxes[people.size()] = unallocatedItemTax;
+        }
         long[] tips = allocate(tipCents, weights);
 
         List<ParticipantSummary> results = new ArrayList<>();
@@ -264,11 +289,12 @@ public class BillSummaryService {
                 money(taxCents),
                 money(tipCents),
                 money(grandTotal),
-                unclaimedCents == 0 && !items.isEmpty(),
+                unclaimedCents == 0 && !items.isEmpty() && !taxNeedsReview,
                 money(unclaimedCents),
                 money(taxes[unallocatedIndex]),
                 money(tips[unallocatedIndex]),
                 money(unallocatedTotal),
+                taxNeedsReview,
                 results);
     }
 }

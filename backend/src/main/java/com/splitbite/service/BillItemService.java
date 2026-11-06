@@ -27,15 +27,23 @@ public class BillItemService {
         this.claims = claims;
     }
 
+    @Transactional
     public BillItem addItem(
             String shareCode,
             String name,
             BigDecimal price,
             int quantity) {
+        return addItem(shareCode, name, price, quantity, null);
+    }
+
+    @Transactional
+    public BillItem addItem(String shareCode, String name, BigDecimal price, int quantity, BigDecimal taxRate) {
 
         Bill bill = billService.getBillByShareCode(shareCode);
 
         BillItem item = new BillItem(name, price, quantity, bill);
+        if ("ITEMIZED".equals(bill.getTaxMode())) bill.setTaxReviewRequired(true);
+        item.setTaxRate(taxRate);
 
         return billItemRepository.save(item);
     }
@@ -47,6 +55,12 @@ public class BillItemService {
             String name,
             BigDecimal price,
             int quantity) {
+        return updateItem(shareCode, itemId, name, price, quantity, false, null);
+    }
+
+    @Transactional
+    public BillItem updateItem(String shareCode, Long itemId, String name, BigDecimal price,
+            int quantity, boolean updateTaxRate, BigDecimal taxRate) {
 
         Bill bill = billService.getBillByShareCode(shareCode);
 
@@ -62,6 +76,8 @@ public class BillItemService {
         item.setName(name);
         item.setPrice(price);
         item.setQuantity(quantity);
+        if ("ITEMIZED".equals(bill.getTaxMode())) bill.setTaxReviewRequired(true);
+        if (updateTaxRate) item.setTaxRate(taxRate);
 
         return billItemRepository.save(item);
     }
@@ -80,6 +96,7 @@ public class BillItemService {
         }
 
         claims.deleteAllByItem_Id(itemId);
+        if ("ITEMIZED".equals(bill.getTaxMode())) bill.setTaxReviewRequired(true);
         claims.flush();
         billItemRepository.delete(item);
     }

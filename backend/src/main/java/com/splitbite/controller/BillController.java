@@ -108,7 +108,9 @@ public class BillController {
                             request.get("tipPercent").toString());
 
             Bill bill = billService.updateTaxAndTip(
-                    shareCode, tax, tip, tipPercent);
+                    shareCode, tax, tip, tipPercent,
+                    request.get("taxMode") == null ? null : request.get("taxMode").toString(),
+                    readRates(request.get("itemTaxRates")));
 
             return ResponseEntity.ok(Map.of(
                     "id", bill.getId(),
@@ -126,5 +128,18 @@ public class BillController {
             return ResponseEntity.badRequest()
                     .body(Map.of("error", "Invalid tax or tip input"));
         }
+    }
+
+    private Map<Long, BigDecimal> readRates(Object raw) {
+        if (raw == null) return null;
+        if (!(raw instanceof Map<?, ?> values)) throw new IllegalArgumentException("Invalid item tax rates");
+        Map<Long, BigDecimal> rates = new java.util.HashMap<>();
+        for (var entry : values.entrySet()) {
+            if (entry.getValue() == null) throw new IllegalArgumentException("Missing item tax rate");
+            var id = Long.valueOf(entry.getKey().toString());
+            if (rates.put(id, new BigDecimal(entry.getValue().toString())) != null)
+                throw new IllegalArgumentException("Duplicate item");
+        }
+        return rates;
     }
 }

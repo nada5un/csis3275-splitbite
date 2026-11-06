@@ -14,6 +14,10 @@ public class BillItem {
     private String name;
     private BigDecimal price;
     private int quantity;
+    private BigDecimal taxRate;
+
+    public BigDecimal getTaxRate() { return taxRate; }
+    public void setTaxRate(BigDecimal value) { taxRate = value; }
 
     @ManyToOne
     @JoinColumn(name = "bill_id", nullable = false)

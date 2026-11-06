@@ -5,8 +5,12 @@ import ReceiptPhotoAdjuster from './ReceiptPhotoAdjuster.vue'
 import { receiptTaxCents, validReceiptItem } from '../domain/receipt.js'
 import { importReceipt } from '../domain/receiptImport.js'
 import { money } from '../domain/money.js'
-import { receiptFileError, recognizeReceipt } from '../services/receiptOcr.js'
+import {
+  receiptFileError,
+  recognizeReceipt,
+} from '../services/receiptOcr.js'
 import { prepareReceiptPhoto } from '../services/receiptPhotoInput.js'
+import { taxOptions, validTaxRate } from '../domain/itemTax.js'
 
 const props = defineProps({
   busy: Boolean,
@@ -30,12 +34,24 @@ const stage = ref('choose'),
 const status = ref(''),
   progress = ref(0),
   savedCount = ref(0),
+  savedSubtotal = ref(0),
   saving = ref(false)
 const detectedTax = ref(null),
   taxAmount = ref(''),
   applyReceiptTax = ref(false),
   taxSaved = ref(false),
   savedTax = ref(null)
+const grocery = ref(false),
+  confirmedRates = ref(false),
+  groceryWarnings = ref([])
+const groceryReady = computed(
+  () =>
+    !grocery.value ||
+    (confirmedRates.value &&
+      applyReceiptTax.value &&
+      selected.value.every((row) => validTaxRate(row.taxRate)) &&
+      (receiptSubtotal.value === null || subtotalMatches.value)),
+)
 let controller,
   version = 0,
   nextId = 0
@@ -45,7 +61,8 @@ const total = computed(
     selected.value.reduce(
       (sum, row) =>
         sum +
-        Math.round(Number(row.price || 0) * 100) * Number(row.quantity || 0),
+        Math.round(Number(row.price || 0) * 100) *
+          Number(row.quantity || 0),
       0,
     ) / 100,
 )
@@ -54,7 +71,8 @@ const invalid = computed(() =>
 )
 const subtotalMatches = computed(
   () =>
-    !invalid.value && Math.round(total.value * 100) === receiptSubtotal.value,
+    !invalid.value &&
+    Math.round(total.value * 100) + savedSubtotal.value === receiptSubtotal.value,
 )
 const pendingTax = computed(
   () => !!detectedTax.value && applyReceiptTax.value && !taxSaved.value,
@@ -66,11 +84,13 @@ const canSave = computed(
   () =>
     (selected.value.length > 0 || pendingTax.value) &&
     !invalid.value &&
-    !invalidTax.value,
+    !invalidTax.value &&
+    groceryReady.value,
 )
 const saveLabel = computed(() => {
   if (props.busy || saving.value) return 'Saving…'
-  if (!selected.value.length && pendingTax.value) return 'Apply receipt tax'
+  if (!selected.value.length && pendingTax.value)
+    return 'Apply receipt tax'
   return `Add ${selected.value.length} selected ${selected.value.length === 1 ? 'item' : 'items'}${pendingTax.value ? ' & apply tax' : ''}`
 })
 function resetTax() {
@@ -129,6 +149,7 @@ async function choose(event) {
   receiptSubtotal.value = null
   resetTax()
   savedCount.value = 0
+  savedSubtotal.value = 0
   const current = ++version
   stage.value = 'preparing'
   status.value = 'Preparing your photo…'
@@ -181,9 +202,18 @@ async function scan() {
     })
     if (current !== version) return
     rawText.value = result.text
+    grocery.value = !!result.grocery
+    confirmedRates.value = false
+    groceryWarnings.value = result.groceryWarnings || []
     receiptSubtotal.value = result.receiptSubtotal
-    detectedTax.value = result.tax
-    taxAmount.value = result.tax ? (result.tax.totalCents / 100).toFixed(2) : ''
+    detectedTax.value =
+      result.tax ||
+      (grocery.value
+        ? { totalCents: 0, lines: [], needsReview: true }
+        : null)
+    taxAmount.value = result.tax
+      ? (result.tax.totalCents / 100).toFixed(2)
+      : ''
     applyReceiptTax.value = !!result.tax && !result.tax.needsReview
     rows.value = result.items.map((row) => ({
       ...row,
@@ -213,6 +243,7 @@ async function addRow() {
     selected: true,
     note: '',
     source: '',
+    ...(grocery.value ? { taxRate: null } : {}),
   })
   await nextTick()
   dialog.value.querySelector(`#scan-name-${id}`)?.focus()
@@ -245,10 +276,14 @@ async function save() {
     const result = await importReceipt([...selected.value], requestedTax, {
       saveItem: props.save,
       itemSaved: (row) => {
+        savedSubtotal.value += Math.round(Number(row.price) * 100) * Number(row.quantity)
         removeRow(row.id)
         savedCount.value++
       },
-      finalize: props.afterImport,
+      finalize: (count, tax) =>
+        props.afterImport(count, tax, {
+          itemized: grocery.value && tax !== null,
+        }),
     })
     taxSaved.value = result.taxSaved
     if (result.taxSaved) savedTax.value = requestedTax
@@ -290,7 +325,9 @@ defineExpose({ open })
     <div class="scan-heading">
       <span class="scan-badge"><AppIcon name="scan" /></span>
       <div>
-        <h2 id="scan-title" ref="scanTitle" tabindex="-1">Scan your receipt</h2>
+        <h2 id="scan-title" ref="scanTitle" tabindex="-1">
+          Scan your receipt
+        </h2>
         <p class="muted">A little less typing. You check the details.</p>
       </div>
     </div>
@@ -330,8 +367,8 @@ defineExpose({ open })
             Crop &amp; straighten
           </button>
           <p class="muted scan-small">
-            For tilted photos or dark payment screens, select the screen corners
-            and enable Dark screen.
+            For tilted photos or dark payment screens, select the screen
+            corners and enable Dark screen.
           </p>
           <button
             v-if="adjusted"
@@ -360,7 +397,9 @@ defineExpose({ open })
         />
         <p class="muted scan-small">
           {{
-            progress ? `${progress}%` : 'Getting ready. This may take a moment.'
+            progress
+              ? `${progress}%`
+              : 'Getting ready. This may take a moment.'
           }}
         </p>
       </div>
@@ -378,9 +417,36 @@ defineExpose({ open })
     <template v-else-if="stage === 'review'">
       <h3 class="scan-review-title" tabindex="-1">Check your items</h3>
       <p class="muted scan-review-description">
-        Check every name, quantity and unit price against your receipt. Tax and
-        totals are not menu items.
+        Check every name, quantity and unit price against your receipt. Tax
+        and totals are not menu items.
       </p>
+      <section v-if="grocery" class="scan-tax grocery-review">
+        <h3>Groceries · item taxes</h3>
+        <p class="muted scan-small">
+          Check each product’s tax code. BC presets: G = 5%, P = 7%, GP =
+          12%. Blank codes are proposed as No tax. Discounts are included
+          in the product’s net price.
+        </p>
+        <p
+          v-for="warning in groceryWarnings"
+          :key="warning"
+          class="scan-row-note"
+        >
+          {{ warning }}
+        </p>
+        <label class="scan-include"
+          ><input
+            v-model="confirmedRates"
+            type="checkbox"
+            :disabled="busy"
+          />I checked all items, discounts and tax rates</label
+        >
+        <p class="muted scan-small">
+          Tip will be set to $0.00. Import the complete receipt with its
+          printed tax total. Missing items or a subtotal mismatch need
+          correction first.
+        </p>
+      </section>
       <div
         v-if="receiptSubtotal !== null"
         class="scan-total-check"
@@ -390,10 +456,13 @@ defineExpose({ open })
         <AppIcon :name="subtotalMatches ? 'check-circle' : 'warning'" />
         <div>
           <strong>{{
-            subtotalMatches ? 'Food totals match' : 'Check the items and prices'
+            subtotalMatches
+              ? 'Food totals match'
+              : 'Check the items and prices'
           }}</strong>
           <p>
-            Receipt subtotal {{ money(receiptSubtotal / 100) }} · Selected items
+            Receipt subtotal {{ money(receiptSubtotal / 100) }} · Selected
+            items
             {{ invalid ? 'Check details' : money(total) }}
           </p>
           <p v-if="!subtotalMatches">
@@ -403,12 +472,15 @@ defineExpose({ open })
         </div>
       </div>
       <p v-else-if="rows.length" class="muted scan-review-description">
-        The receipt subtotal wasn’t detected for comparison. Check for missing
-        items and incorrect prices before adding.
+        The receipt subtotal wasn’t detected for comparison. Check for
+        missing items and incorrect prices before adding.
       </p>
       <div class="scan-review-layout">
         <figure class="scan-preview">
-          <img :src="preview" alt="Receipt for checking recognized items" />
+          <img
+            :src="preview"
+            alt="Receipt for checking recognized items"
+          />
         </figure>
         <div class="scan-rows">
           <p v-if="!rows.length" class="muted">
@@ -484,6 +556,26 @@ defineExpose({ open })
                   : 'Check details'
               }}</strong>
             </div>
+            <label
+              v-if="grocery"
+              :for="`scan-rate-${row.id}`"
+              class="scan-rate-label"
+              >Tax on this item
+              <select
+                :id="`scan-rate-${row.id}`"
+                v-model="row.taxRate"
+                :disabled="busy"
+                :aria-label="`Item ${index + 1} tax rate`"
+              >
+                <option
+                  v-for="option in taxOptions"
+                  :key="option.value"
+                  :value="option.value"
+                >
+                  {{ option.label }}
+                </option>
+              </select>
+            </label>
             <p v-if="row.note" class="scan-row-note">
               <AppIcon name="warning" />{{ row.note }}
             </p>
@@ -524,8 +616,9 @@ defineExpose({ open })
           </div>
         </dl>
         <p v-if="detectedTax.needsReview" class="scan-row-note">
-          <AppIcon name="warning" />Some tax readings are missing or disagree.
-          Check the photo, edit the total, then select Apply receipt tax.
+          <AppIcon name="warning" />Some tax readings are missing or
+          disagree. Check the photo, edit the total, then select Apply
+          receipt tax.
         </p>
         <label class="scan-tax-label" for="scan-tax-amount"
           >Total tax ($)</label
@@ -540,7 +633,9 @@ defineExpose({ open })
           step="0.01"
           :disabled="busy || !applyReceiptTax"
           :aria-invalid="invalidTax"
-          :aria-describedby="invalidTax ? 'scan-tax-error' : 'scan-tax-help'"
+          :aria-describedby="
+            invalidTax ? 'scan-tax-error' : 'scan-tax-help'
+          "
         />
         <p v-if="invalidTax" id="scan-tax-error" class="scan-row-note">
           Enter a non-negative tax amount with at most two decimal places.
@@ -600,7 +695,11 @@ defineExpose({ open })
         </button></template
       >
       <template v-else-if="stage === 'choose'"
-        ><button class="button button-secondary" type="button" @click="manual">
+        ><button
+          class="button button-secondary"
+          type="button"
+          @click="manual"
+        >
           Enter manually</button
         ><button
           class="button button-primary"
@@ -642,6 +741,33 @@ defineExpose({ open })
 </template>
 
 <style scoped>
+.grocery-review {
+  margin-bottom: 20px;
+}
+.grocery-review h3 {
+  font-size: 18px;
+  margin-bottom: 10px;
+}
+.grocery-review .scan-include {
+  margin-block: 16px;
+  font-size: 14px;
+  align-items: start;
+}
+.scan-rate-label {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+.scan-rate-label select {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: white;
+  color: var(--ink);
+  padding: 12px;
+  font: inherit;
+  font-size: 16px;
+}
 .scan-dialog {
   width: min(920px, calc(100% - 40px));
   max-height: calc(100dvh - 40px);

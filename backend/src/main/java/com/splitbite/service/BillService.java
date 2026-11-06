@@ -51,13 +51,33 @@ public class BillService {
                 );
     }
     
+    @org.springframework.transaction.annotation.Transactional
     public Bill updateTaxAndTip(
             String shareCode,
             BigDecimal tax,
             BigDecimal tip,
             BigDecimal tipPercent) {
+        return updateTaxAndTip(shareCode, tax, tip, tipPercent, null, null);
+    }
 
-        Bill bill = getBillByShareCode(shareCode);
+    @org.springframework.transaction.annotation.Transactional
+    public Bill updateTaxAndTip(String shareCode, BigDecimal tax, BigDecimal tip,
+            BigDecimal tipPercent, String taxMode, java.util.Map<Long, BigDecimal> rates) {
+
+        Bill bill = billRepository.findForUpdateByShareCode(shareCode).orElseThrow();
+        if (taxMode != null && !java.util.Set.of("PROPORTIONAL", "ITEMIZED").contains(taxMode))
+            throw new IllegalArgumentException("Invalid tax mode");
+        if (rates != null) {
+            var items = billItemRepository.findByBill_Id(bill.getId());
+            if (rates.size() != items.size() || items.stream().anyMatch(i -> !rates.containsKey(i.getId())))
+                throw new IllegalArgumentException("Review all current items before saving tax rates");
+            for (var item : items) {
+                BigDecimal rate = rates.get(item.getId());
+                if (rate == null || rate.signum() < 0 || rate.scale() > 2 || rate.compareTo(new BigDecimal("100")) > 0)
+                    throw new IllegalArgumentException("Invalid tax rate");
+                item.setTaxRate(rate);
+            }
+        }
 
         // Validate tax amount
         if (tax == null || tax.signum() < 0
@@ -109,6 +129,10 @@ public class BillService {
 
         bill.setTax(tax);
         bill.setTip(finalTip);
+        if (taxMode != null) {
+            bill.setTaxMode(taxMode);
+            bill.setTaxReviewRequired(false);
+        }
 
         return billRepository.save(bill);
     }

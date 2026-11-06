@@ -21,7 +21,16 @@ import ShareCodeCard from '../components/ShareCodeCard.vue'
 import TotalsCard from '../components/TotalsCard.vue'
 import SummaryExportActions from '../components/SummaryExportActions.vue'
 import { cents, money } from '../domain/money'
-import { hostTokenFromHash, privateHostLink } from '../domain/billAccess.js'
+import {
+  itemTaxAllocation,
+  itemTaxLabel,
+  taxOptions,
+  validTaxRate,
+} from '../domain/itemTax.js'
+import {
+  hostTokenFromHash,
+  privateHostLink,
+} from '../domain/billAccess.js'
 import { billErrorMessage } from '../services/bills'
 import {
   addParticipant,
@@ -68,6 +77,17 @@ const itemDialog = ref(null),
 const removePersonDialog = ref(null)
 const managingPeople = ref(false)
 const personalReceipt = ref(null)
+const taxMode = ref('PROPORTIONAL'),
+  itemTaxRates = ref({})
+const draftItemTaxes = computed(() =>
+  itemTaxAllocation(
+    items.value.map((item) => ({
+      ...item,
+      taxRate: itemTaxRates.value[item.id],
+    })),
+    cents(tax.value || 0),
+  ),
+)
 const name = ref(''),
   filter = ref('All'),
   tax = ref('0.00'),
@@ -78,7 +98,9 @@ let loadVersion = 0,
   polling
 const items = computed(() => data.value?.items || [])
 const summary = computed(() => data.value?.summary)
-const canEdit = computed(() => isDemo.value || data.value?.canEdit === true)
+const canEdit = computed(
+  () => isDemo.value || data.value?.canEdit === true,
+)
 const person = computed(() => activeParticipant.value)
 const mine = computed(() =>
   summary.value?.participants.find(
@@ -102,7 +124,9 @@ const draftSummary = computed(() => ({
   tax: Number(tax.value || 0),
   tip: draftTip.value,
   grandTotal:
-    (cents(subtotal.value) + cents(tax.value || 0) + cents(draftTip.value)) /
+    (cents(subtotal.value) +
+      cents(tax.value || 0) +
+      cents(draftTip.value)) /
     100,
 }))
 const taxDirty = computed(
@@ -111,7 +135,15 @@ const taxDirty = computed(
     !!data.value &&
     (cents(tax.value || 0) !== cents(data.value.bill.tax) ||
       cents(draftTip.value) !== cents(data.value.bill.tip) ||
-      percent.value !== data.value.preference.percent),
+      percent.value !== data.value.preference.percent ||
+      (taxMode.value === 'ITEMIZED' && data.value.bill.taxReviewRequired) ||
+      taxMode.value !== (data.value.bill.taxMode || 'PROPORTIONAL') ||
+      (taxMode.value === 'ITEMIZED' &&
+        items.value.some(
+          (item) =>
+            String(itemTaxRates.value[item.id] ?? '') !==
+            String(item.taxRate ?? ''),
+        ))),
 )
 const owners = (item) => data.value?.claims[item.id] || []
 const isMine = (item) =>
@@ -137,8 +169,10 @@ const progress = computed(() =>
 const colors = ['#ff613d', '#438acb', '#2da16e', '#ac65bd']
 const avatarColor = (id) =>
   colors[
-    Math.max(0, data.value?.participants.findIndex((p) => p.id === id) ?? 0) %
-      colors.length
+    Math.max(
+      0,
+      data.value?.participants.findIndex((p) => p.id === id) ?? 0,
+    ) % colors.length
   ]
 function destination(tab) {
   return isDemo.value ? `/demo/${tab}` : `/bill/${code.value}/${tab}`
@@ -191,6 +225,10 @@ async function refresh(forceDraft = false, first = false) {
       : null
     if (!preserveDraft) {
       tax.value = Number(result.bill.tax).toFixed(2)
+      taxMode.value = result.bill.taxMode || 'PROPORTIONAL'
+      itemTaxRates.value = Object.fromEntries(
+        result.items.map((item) => [item.id, item.taxRate ?? '']),
+      )
       percent.value = result.preference.percent
       customTip.value =
         percent.value === null ? Number(result.bill.tip).toFixed(2) : ''
@@ -208,7 +246,11 @@ watch(
     if (!isDemo.value && route.hash.startsWith('#host=')) {
       const token = hostTokenFromHash(route.hash)
       if (token) rememberHostToken(code.value, token)
-      await router.replace({ path: route.path, query: route.query, hash: '' })
+      await router.replace({
+        path: route.path,
+        query: route.query,
+        hash: '',
+      })
       return
     }
     filter.value = 'All'
@@ -257,13 +299,18 @@ async function submitItem(item, another) {
   }
 }
 function saveScannedItem(item) {
-  if (!canEdit.value) throw new Error('Only the host can add receipt items.')
+  if (!canEdit.value)
+    throw new Error('Only the host can add receipt items.')
   return saveItem(code.value, isDemo.value, item)
 }
 function receiptSaving(value) {
   busy.value = value
 }
-async function receiptImported(count, receiptTax = null) {
+async function receiptImported(
+  count,
+  receiptTax = null,
+  { itemized = false } = {},
+) {
   if (!canEdit.value) throw new Error('Host access is required.')
   if (!count && receiptTax === null) return
   const previousPercent = percent.value
@@ -275,9 +322,10 @@ async function receiptImported(count, receiptTax = null) {
       code.value,
       isDemo.value,
       receiptTax / 100,
-      previousPercent,
-      previousTip,
+      itemized ? null : previousPercent,
+      itemized ? 0 : previousTip,
       subtotal.value,
+      itemized ? { taxMode: 'ITEMIZED' } : {},
     )
     await refresh(true)
     if (error.value) throw new Error(error.value)
@@ -338,6 +386,11 @@ async function persistCharges() {
       'Enter a non-negative tax and tip with at most two decimal places.'
     return false
   }
+  if (taxMode.value === 'ITEMIZED' && draftItemTaxes.value.needsReview) {
+    error.value =
+      'Check every item’s tax rate. A positive receipt tax needs at least one taxable item.'
+    return false
+  }
   busy.value = true
   try {
     await setCharges(
@@ -347,6 +400,12 @@ async function persistCharges() {
       percent.value,
       customTip.value || 0,
       subtotal.value,
+      {
+        taxMode: taxMode.value,
+        ...(taxMode.value === 'ITEMIZED'
+          ? { itemTaxRates: itemTaxRates.value }
+          : {}),
+      },
     )
     await refresh(true)
     if (error.value) return false
@@ -363,7 +422,11 @@ async function continueFromTax() {
   if (await persistCharges()) go('claim')
 }
 async function guard() {
-  return busy.value ? false : taxDirty.value ? await persistCharges() : true
+  return busy.value
+    ? false
+    : taxDirty.value
+      ? await persistCharges()
+      : true
 }
 onBeforeRouteUpdate(guard)
 onBeforeRouteLeave(guard)
@@ -371,7 +434,11 @@ async function join() {
   if (busy.value || !name.value.trim()) return
   busy.value = true
   try {
-    const joined = await addParticipant(code.value, isDemo.value, name.value)
+    const joined = await addParticipant(
+      code.value,
+      isDemo.value,
+      name.value,
+    )
     rememberParticipant(isDemo.value ? 'demo' : code.value, joined)
     removedNotice.value = ''
     await refresh()
@@ -427,7 +494,11 @@ async function copyHostLink() {
 }
 
 async function askRemovePerson(row) {
-  if (busy.value || !canEdit.value || row.participantId === person.value?.id)
+  if (
+    busy.value ||
+    !canEdit.value ||
+    row.participantId === person.value?.id
+  )
     return
   busy.value = true
   await refresh()
@@ -436,7 +507,8 @@ async function askRemovePerson(row) {
   const current = summary.value?.participants.find(
     (p) => p.participantId === row.participantId,
   )
-  if (!current) return notify('This participant has already left the bill.')
+  if (!current)
+    return notify('This participant has already left the bill.')
   if (!canEdit.value || current.participantId === person.value?.id) return
   await removePersonDialog.value.open(current)
 }
@@ -552,20 +624,43 @@ onBeforeUnmount(() => {
         v-else-if="!canEdit && ['items', 'tax'].includes(section)"
         class="workspace access-note"
       >
-        Only the host can edit receipt items, tax and tip. Choose your food in
-        Claim.
+        Only the host can edit receipt items, tax and tip. Choose your food
+        in Claim.
       </p>
 
       <p v-if="removedNotice" class="workspace access-note" role="status">
         {{ removedNotice }}
       </p>
+      <div
+        v-if="summary?.taxNeedsReview"
+        class="workspace item-tax-alert"
+        role="status"
+      >
+        <AppIcon name="warning" />
+        <div>
+          <strong>Item taxes need review</strong>
+          <p>
+            The receipt tax is kept unallocated until the host checks every
+            item’s tax rate in Tax &amp; Tip.
+          </p>
+        </div>
+        <button
+          v-if="canEdit"
+          class="text-button"
+          type="button"
+          @click="go('tax')"
+        >
+          Review taxes
+        </button>
+      </div>
       <div v-if="section === 'items'" class="workspace workspace-grid">
         <section>
           <div class="receipt-title">
             <div>
               <h2>Receipt items</h2>
               <p class="muted">
-                {{ items.length }} {{ items.length === 1 ? 'item' : 'items' }}
+                {{ items.length }}
+                {{ items.length === 1 ? 'item' : 'items' }}
               </p>
             </div>
             <div v-if="canEdit" class="receipt-add-actions">
@@ -618,6 +713,11 @@ onBeforeUnmount(() => {
                 <h3>{{ item.name }}</h3>
                 <p class="muted">
                   {{ money(item.price) }} × {{ item.quantity }}
+                  <span
+                    v-if="data.bill.taxMode === 'ITEMIZED'"
+                    class="item-tax-tag"
+                    >{{ itemTaxLabel(item.taxRate) }}</span
+                  >
                 </p>
               </div>
               <strong>{{
@@ -675,8 +775,8 @@ onBeforeUnmount(() => {
           <section class="workspace-card">
             <h2>Tax</h2>
             <p class="muted card-description">
-              Enter the total tax printed on the receipt. In BC, food and drinks
-              can be taxed differently, so use the receipt's number.
+              Enter the total tax printed on the receipt. In BC, food and
+              drinks can be taxed differently, so use the receipt's number.
             </p>
             <label for="total-tax">Total tax</label>
             <div class="currency-input tax-amount">
@@ -693,6 +793,86 @@ onBeforeUnmount(() => {
                 :disabled="busy"
               />
             </div>
+            <div
+              class="tax-mode-options"
+              role="group"
+              aria-label="Tax allocation"
+            >
+              <button
+                type="button"
+                :aria-pressed="taxMode === 'PROPORTIONAL'"
+                :class="{ selected: taxMode === 'PROPORTIONAL' }"
+                @click="taxMode = 'PROPORTIONAL'"
+              >
+                By purchase amount
+              </button>
+              <button
+                type="button"
+                :aria-pressed="taxMode === 'ITEMIZED'"
+                :class="{ selected: taxMode === 'ITEMIZED' }"
+                @click="taxMode = 'ITEMIZED'"
+              >
+                By item tax
+              </button>
+            </div>
+            <template v-if="taxMode === 'ITEMIZED'">
+              <p class="muted item-tax-help">
+                Only taxable products share the receipt tax. Check the
+                printed codes and choose a rate for every item. BC presets
+                are editable estimates; the receipt’s total tax is
+                preserved, including rounding.
+              </p>
+              <div class="item-tax-list">
+                <div
+                  v-for="item in items"
+                  :key="item.id"
+                  class="item-tax-row"
+                >
+                  <div>
+                    <strong>{{ item.name }}</strong
+                    ><span class="muted">{{
+                      money(Number(item.price) * item.quantity)
+                    }}</span>
+                  </div>
+                  <div class="item-tax-controls">
+                    <label :for="`item-tax-${item.id}`" class="sr-only"
+                      >Tax rate for {{ item.name }}</label
+                    >
+                    <select
+                      :id="`item-tax-${item.id}`"
+                      v-model="itemTaxRates[item.id]"
+                      class="item-tax-select"
+                    >
+                      <option
+                        v-for="option in taxOptions"
+                        :key="option.value"
+                        :value="option.value"
+                      >
+                        {{ option.label }}
+                      </option>
+                      <option
+                        v-if="
+                          validTaxRate(itemTaxRates[item.id]) &&
+                          ![0, 5, 7, 12].includes(
+                            Number(itemTaxRates[item.id]),
+                          )
+                        "
+                        :value="itemTaxRates[item.id]"
+                      >
+                        {{ itemTaxRates[item.id] }}%
+                      </option>
+                    </select>
+                    <span class="muted">{{
+                      draftItemTaxes.needsReview
+                        ? 'Check rates'
+                        : money(
+                            (draftItemTaxes.amounts[item.id] || 0) / 100,
+                          )
+                    }}</span>
+                  </div>
+                </div>
+              </div>
+            </template>
           </section>
           <section class="workspace-card">
             <h2>Tip</h2>
@@ -834,7 +1014,10 @@ onBeforeUnmount(() => {
             <button
               class="claim-item"
               type="button"
-              :class="{ mine: isMine(item), unclaimed: !owners(item).length }"
+              :class="{
+                mine: isMine(item),
+                unclaimed: !owners(item).length,
+              }"
               :aria-pressed="isMine(item)"
               :aria-label="`${isMine(item) ? 'Unclaim' : 'Claim'} ${item.name}`"
               :disabled="busy"
@@ -853,8 +1036,12 @@ onBeforeUnmount(() => {
                     v-for="owner in owners(item)"
                     :key="owner.participantId"
                     class="avatar"
-                    :style="{ background: avatarColor(owner.participantId) }"
-                    >{{ owner.participantName.charAt(0).toUpperCase() }}</span
+                    :style="{
+                      background: avatarColor(owner.participantId),
+                    }"
+                    >{{
+                      owner.participantName.charAt(0).toUpperCase()
+                    }}</span
                   ><span class="muted">{{
                     owners(item).length > 1
                       ? `Shared by ${owners(item).length}`
@@ -890,7 +1077,10 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <section v-else-if="section === 'split' && mine" class="split-workspace">
+      <section
+        v-else-if="section === 'split' && mine"
+        class="split-workspace"
+      >
         <article ref="personalReceipt" class="personal-receipt">
           <header>
             <span
@@ -927,12 +1117,23 @@ onBeforeUnmount(() => {
             </div>
           </dl>
           <footer>
-            <p>You owe</p>
+            <p>
+              {{
+                summary.taxNeedsReview ? 'Before tax review' : 'You owe'
+              }}
+            </p>
             <strong>{{ money(mine.total) }}</strong>
-            <p class="muted">CAD · tax and tip split by what you ordered</p>
+            <p class="muted">
+              {{
+                data.bill.taxMode === 'ITEMIZED'
+                  ? 'CAD · tax follows your taxable items'
+                  : 'CAD · tax and tip split by what you ordered'
+              }}
+            </p>
           </footer>
         </article>
         <SummaryExportActions
+          v-if="!summary.taxNeedsReview"
           :amount="Number(mine.total)"
           :receipt="personalReceipt"
           @notice="notify"
@@ -954,7 +1155,10 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <div v-else-if="section === 'overview'" class="workspace workspace-grid">
+      <div
+        v-else-if="section === 'overview'"
+        class="workspace workspace-grid"
+      >
         <section>
           <div
             class="assignment-banner"
@@ -968,12 +1172,15 @@ onBeforeUnmount(() => {
                 <strong>{{
                   summary.fullyAssigned
                     ? 'All items claimed.'
-                    : items.length
-                      ? 'Some items haven’t been claimed yet.'
-                      : 'No receipt items yet.'
+                    : summary.taxNeedsReview
+                      ? 'Item taxes need review.'
+                      : items.length
+                        ? 'Some items haven’t been claimed yet.'
+                        : 'No receipt items yet.'
                 }}</strong>
                 <template v-if="summary.fullyAssigned"
-                  >&nbsp;Everyone's totals add up to the grand total.</template
+                  >&nbsp;Everyone's totals add up to the grand
+                  total.</template
                 >
               </p>
               <template v-if="!summary.fullyAssigned"
@@ -989,8 +1196,8 @@ onBeforeUnmount(() => {
                       )
                       .join(' · ')
                   }}
-                  — {{ money(summary.unallocatedTotal) }} with tax &amp; tip is
-                  unallocated.
+                  — {{ money(summary.unallocatedTotal) }} with tax &amp;
+                  tip is unallocated.
                 </p>
                 <button
                   class="text-button"
@@ -1018,11 +1225,17 @@ onBeforeUnmount(() => {
               {{ managingPeople ? 'Done' : 'Manage people' }}
             </button>
           </div>
-          <p v-if="canEdit && managingPeople" class="management-hint muted">
-            Remove someone who joined by mistake. Their dishes will be released
-            and shared portions recalculated.
+          <p
+            v-if="canEdit && managingPeople"
+            class="management-hint muted"
+          >
+            Remove someone who joined by mistake. Their dishes will be
+            released and shared portions recalculated.
           </p>
-          <p v-if="!summary.participants.length" class="workspace-card muted">
+          <p
+            v-if="!summary.participants.length"
+            class="workspace-card muted"
+          >
             No one has joined yet. Share the code with your table.
           </p>
           <ul class="people-list">
@@ -1040,11 +1253,13 @@ onBeforeUnmount(() => {
                 <div>
                   <h3>
                     {{ row.name }}
-                    <small v-if="row.participantId === person?.id">(you)</small>
+                    <small v-if="row.participantId === person?.id"
+                      >(you)</small
+                    >
                   </h3>
                   <p class="muted">
-                    Food {{ money(row.subtotal) }} · Tax {{ money(row.tax) }} ·
-                    Tip {{ money(row.tip) }}
+                    Food {{ money(row.subtotal) }} · Tax
+                    {{ money(row.tax) }} · Tip {{ money(row.tip) }}
                   </p>
                 </div>
                 <strong>{{ money(row.total) }}</strong>
@@ -1056,7 +1271,10 @@ onBeforeUnmount(() => {
                     : 'No items claimed yet'
                 }}
               </p>
-              <div v-if="canEdit && managingPeople" class="person-management">
+              <div
+                v-if="canEdit && managingPeople"
+                class="person-management"
+              >
                 <span
                   v-if="row.participantId === person?.id"
                   class="host-person-label"
@@ -1108,7 +1326,12 @@ onBeforeUnmount(() => {
       </div>
     </template>
   </template>
-  <ItemDialog ref="itemDialog" :busy="busy" @save="submitItem" />
+  <ItemDialog
+    ref="itemDialog"
+    :busy="busy"
+    :itemized="data?.bill.taxMode === 'ITEMIZED'"
+    @save="submitItem"
+  />
   <RemoveParticipantDialog
     ref="removePersonDialog"
     :busy="busy"
@@ -1133,7 +1356,8 @@ onBeforeUnmount(() => {
   >
     <h2 id="delete-title">Delete this item?</h2>
     <p class="dialog-description">
-      {{ deleting?.name }} will be removed from the bill and everyone's split.
+      {{ deleting?.name }} will be removed from the bill and everyone's
+      split.
     </p>
     <div class="item-dialog-actions">
       <button

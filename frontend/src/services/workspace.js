@@ -119,7 +119,12 @@ export async function loadWorkspace(code, isDemo) {
     const data = demo()
     return {
       ...data,
-      summary: summarize(data.bill, data.items, data.participants, data.claims),
+      summary: summarize(
+        data.bill,
+        data.items,
+        data.participants,
+        data.claims,
+      ),
     }
   }
   const [bill, items, participants, summary, session] = await Promise.all([
@@ -156,9 +161,18 @@ export async function saveItem(code, isDemo, item) {
     name: item.name.trim(),
     price: Number(item.price),
     quantity: Number(item.quantity),
+    ...(Object.hasOwn(item, 'taxRate')
+      ? {
+          taxRate:
+            item.taxRate === null || item.taxRate === ''
+              ? null
+              : Number(item.taxRate),
+        }
+      : {}),
   }
   if (isDemo) {
     updateDemo((data) => {
+      if (data.bill.taxMode === 'ITEMIZED') data.bill.taxReviewRequired = true
       if (item.id)
         Object.assign(
           data.items.find((row) => row.id === item.id),
@@ -173,18 +187,27 @@ export async function saveItem(code, isDemo, item) {
     return
   }
   if (item.id)
-    await api.put(`${path(code)}/items/${item.id}`, body, hostOptions(code))
+    await api.put(
+      `${path(code)}/items/${item.id}`,
+      body,
+      hostOptions(code),
+    )
   else await api.post(`${path(code)}/items`, body, hostOptions(code))
 }
 export async function deleteItem(code, isDemo, id) {
   if (isDemo) {
     updateDemo((data) => {
+      if (data.bill.taxMode === 'ITEMIZED') data.bill.taxReviewRequired = true
       data.items = data.items.filter((item) => item.id !== id)
       delete data.claims[id]
     })
     return
   }
-  await deleteReceiptItem(api, `${path(code)}/items/${id}`, hostOptions(code))
+  await deleteReceiptItem(
+    api,
+    `${path(code)}/items/${id}`,
+    hostOptions(code),
+  )
 }
 
 export async function setCharges(
@@ -194,6 +217,7 @@ export async function setCharges(
   percent,
   customTip,
   subtotal,
+  taxSettings = {},
 ) {
   const tip =
     percent === null
@@ -203,6 +227,14 @@ export async function setCharges(
     updateDemo((data) => {
       data.bill.tax = Number(tax)
       data.bill.tip = tip
+      if (taxSettings.taxMode) {
+        data.bill.taxMode = taxSettings.taxMode
+        data.bill.taxReviewRequired = false
+      }
+      if (taxSettings.itemTaxRates)
+        data.items.forEach((item) => {
+          item.taxRate = Number(taxSettings.itemTaxRates[item.id])
+        })
       data.preference = { percent }
     })
   else
@@ -211,6 +243,7 @@ export async function setCharges(
       {
         tax: Number(tax),
         ...(percent === null ? { tip } : { tipPercent: percent }),
+        ...taxSettings,
       },
       hostOptions(code),
     )
@@ -252,13 +285,19 @@ export async function toggleClaim(
       const rows = data.claims[itemId] || []
       data.claims[itemId] = alreadyClaimed
         ? rows.filter((row) => row.participantId !== person.id)
-        : [...rows, { participantId: person.id, participantName: person.name }]
+        : [
+            ...rows,
+            { participantId: person.id, participantName: person.name },
+          ]
     })
     return
   }
   const url = `${path(code)}/items/${itemId}/claims`
   if (alreadyClaimed)
-    await api.delete(`${url}/${person.id}`, participantOptions(code, person))
+    await api.delete(
+      `${url}/${person.id}`,
+      participantOptions(code, person),
+    )
   else
     await api.post(
       url,
@@ -267,7 +306,12 @@ export async function toggleClaim(
     )
 }
 
-export async function removeParticipant(code, isDemo, participantId, hostId) {
+export async function removeParticipant(
+  code,
+  isDemo,
+  participantId,
+  hostId,
+) {
   if (isDemo) {
     updateDemo((data) =>
       Object.assign(data, withoutParticipant(data, participantId, hostId)),

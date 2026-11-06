@@ -72,6 +72,72 @@ class AccessApiTests {
         assertFalse(call("GET", base + "/access", null, null, null).body().get("host").asBoolean());
     }
 
+    @Test void itemTaxesFollowTaxableProductsAndKeepEveryReceiptCent() throws Exception {
+        var bill = create(); String code = bill.get("shareCode").asString();
+        String base = "/bills/" + code, host = bill.get("hostToken").asString();
+        var rates = List.of("0", "5", "12", "0", "0", "0", "5", "0", "5");
+        var prices = List.of("17.34", "23.70", "9.99", "1.99", "12.99", "13.49", "14.79", "19.99", "17.99");
+        var exempt = join(code, "Exempt"); var taxable = join(code, "Taxable");
+        for (int i=0; i<prices.size(); i++) {
+            var row = call("POST", base + "/items", "{\"name\":\"Product\",\"price\":" + prices.get(i)
+                + ",\"quantity\":1,\"taxRate\":" + rates.get(i) + "}", "X-Host-Token", host);
+            assertEquals(200, row.status());
+            assertEquals(rates.get(i), row.body().get("taxRate").decimalValue().stripTrailingZeros().toPlainString());
+            var person = rates.get(i).equals("0") ? exempt : taxable;
+            assertEquals(200, call("POST", base + "/items/" + row.body().get("id").asLong() + "/claims",
+                "{\"participantId\":" + person.get("id").asLong() + "}", "X-Participant-Token", person.get("participantToken").asString()).status());
+        }
+        assertEquals(200, call("PUT", base + "/charges", "{\"tax\":4.02,\"tip\":0,\"taxMode\":\"ITEMIZED\"}", "X-Host-Token", host).status());
+        var summary = call("GET", base + "/summary", null, null, null).body();
+        assertEquals("136.29", summary.get("grandTotal").decimalValue().toPlainString());
+        assertEquals(0, summary.get("participants").get(0).get("tax").decimalValue().compareTo(java.math.BigDecimal.ZERO));
+        assertEquals("4.02", summary.get("participants").get(1).get("tax").decimalValue().toPlainString());
+        assertTrue(summary.get("fullyAssigned").asBoolean());
+        assertFalse(summary.get("taxNeedsReview").asBoolean());
+        // A newly added unreviewed product must not silently become exempt.
+        item(bill, "1.00");
+        var pending = call("GET", base + "/summary", null, null, null).body();
+        assertTrue(pending.get("taxNeedsReview").asBoolean());
+        assertEquals("4.02", pending.get("unallocatedTax").decimalValue().toPlainString());
+    }
+
+    @Test void itemTaxRateUpdatesAreHostOnlyValidatedAndAtomic() throws Exception {
+        var bill=create(); var other=create();
+        String base="/bills/"+bill.get("shareCode").asString(), host=bill.get("hostToken").asString();
+        var row=item(bill,"10.00"); var foreign=item(other,"5.00");
+        String valid="{\"tax\":0.50,\"tip\":0,\"taxMode\":\"ITEMIZED\",\"itemTaxRates\":{\""+row.get("id").asLong()+"\":5}}";
+        assertEquals(403,call("PUT",base+"/charges",valid,null,null).status());
+        assertEquals(200,call("PUT",base+"/charges",valid,"X-Host-Token",host).status());
+        assertEquals(400,call("PUT",base+"/charges",valid.replace(":5}}",":101}}"),"X-Host-Token",host).status());
+        assertEquals(400,call("PUT",base+"/charges",valid.replace("\""+row.get("id").asLong()+"\":5","\""+foreign.get("id").asLong()+"\":5"),"X-Host-Token",host).status());
+        assertEquals(400,call("PUT",base+"/charges",valid.replace("\"tip\":0","\"tip\":-1").replace(":5}}",":12}}"),"X-Host-Token",host).status());
+        var current=call("GET",base+"/items",null,null,null).body().get(0);
+        assertEquals(0,current.get("taxRate").decimalValue().compareTo(new java.math.BigDecimal("5")));
+        assertEquals("ITEMIZED",call("GET",base,null,null,null).body().get("taxMode").asString());
+    }
+
+    @Test void unclaimedAndSharedProductsKeepTheirOwnTax() throws Exception {
+        var bill=create(); String code=bill.get("shareCode").asString();
+        String base="/bills/"+code, host=bill.get("hostToken").asString();
+        var row=item(bill,"10.00"); var missing=item(bill,"10.00");
+        var a=join(code,"A"); var b=join(code,"B");
+        for(var person:List.of(a,b)) assertEquals(200,call("POST",base+"/items/"+row.get("id").asLong()+"/claims",
+            "{\"participantId\":"+person.get("id").asLong()+"}","X-Participant-Token",person.get("participantToken").asString()).status());
+        String settings="{\"tax\":1.01,\"tip\":0,\"taxMode\":\"ITEMIZED\",\"itemTaxRates\":{\""+row.get("id").asLong()+"\":5,\""+missing.get("id").asLong()+"\":5}}";
+        assertEquals(200,call("PUT",base+"/charges",settings,"X-Host-Token",host).status());
+        var s=call("GET",base+"/summary",null,null,null).body();
+        assertEquals("0.26",s.get("participants").get(0).get("tax").decimalValue().toPlainString());
+        assertEquals("0.25",s.get("participants").get(1).get("tax").decimalValue().toPlainString());
+        assertEquals(0,s.get("unallocatedTax").decimalValue().compareTo(new java.math.BigDecimal("0.50")));
+        assertEquals(0,s.get("unallocatedTotal").decimalValue().compareTo(new java.math.BigDecimal("10.50")));
+        assertEquals(200,call("PUT",base+"/items/"+row.get("id").asLong(),"{\"name\":\"Changed\",\"price\":11,\"quantity\":1,\"taxRate\":5}","X-Host-Token",host).status());
+        assertTrue(call("GET",base+"/summary",null,null,null).body().get("taxNeedsReview").asBoolean());
+        assertEquals(200,call("PUT",base+"/charges","{\"tax\":1.01,\"tip\":0}","X-Host-Token",host).status());
+        assertTrue(call("GET",base+"/summary",null,null,null).body().get("taxNeedsReview").asBoolean());
+        assertEquals(200,call("PUT",base+"/charges",settings,"X-Host-Token",host).status());
+        assertFalse(call("GET",base+"/summary",null,null,null).body().get("taxNeedsReview").asBoolean());
+    }
+
     @Test void participantCanOnlyClaimAndUnclaimTheirOwnFood() throws Exception {
         var bill = create(); String code = bill.get("shareCode").asString();
         var dish = item(bill, "10.01");

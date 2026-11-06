@@ -318,7 +318,7 @@ SELECT * FROM ITEM_CLAIM;
 - Share codes have a database unique constraint; public read access still relies on possession of the code.
 - Percentage-based tip is stored as a computed amount. This frontend remembers the selected mode and reapplies it after item changes; other API clients must do the same or the backend must store the mode.
 - Current implementation divides a **whole receipt row** (`price × quantity`) among claimants. Per-unit assignment for items with quantity > 1 would require additional modeling.
-- The frontend has 74 automated tests. Fifteen backend tests cover API access, identity recovery, removal, concurrency, file-database persistence and deployment routing. Cloud PostgreSQL/Docker verification and physical two-phone QA are separate from those local tests; see DEPLOYMENT.md.
+- The frontend has 83 automated tests. Eighteen backend tests cover API access, identity recovery, removal, concurrency, file-database persistence and deployment routing. Cloud PostgreSQL/Docker verification and physical two-phone QA are separate from those local tests; see DEPLOYMENT.md.
 
 ## Git workflow
 
@@ -330,3 +330,5 @@ git add README.md
 git commit -m "Document completed backend APIs and tests"
 git push origin HEAD
 ```
+
+Grocery item taxes: select **Tax & Tip → By item tax**, confirm each product’s receipt tax rate, and set the receipt’s total tax. OCR supports the supplied Costco layouts and linked discount rows; review every result. See [grocery behavior](frontend/README.md#grocery-receipts-and-item-taxes).

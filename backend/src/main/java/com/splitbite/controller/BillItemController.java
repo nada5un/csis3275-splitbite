@@ -19,6 +19,22 @@ public class BillItemController {
     private final BillItemService billItemService;
     private final BillAccessService access;
 
+    private Map<String, Object> response(BillItem item) {
+        var result = new java.util.LinkedHashMap<String, Object>();
+        result.put("id", item.getId()); result.put("name", item.getName());
+        result.put("price", item.getPrice()); result.put("quantity", item.getQuantity());
+        result.put("billId", item.getBillId()); result.put("taxRate", item.getTaxRate());
+        return result;
+    }
+
+    private BigDecimal taxRate(Map<String, Object> request) {
+        if (request.get("taxRate") == null) return null;
+        BigDecimal rate = new BigDecimal(request.get("taxRate").toString());
+        if (rate.signum() < 0 || rate.compareTo(new BigDecimal("100")) > 0 || rate.scale() > 2)
+            throw new IllegalArgumentException("Invalid item tax rate");
+        return rate;
+    }
+
     public BillItemController(BillItemService billItemService, BillAccessService access) {
         this.billItemService = billItemService;
         this.access = access;
@@ -44,15 +60,9 @@ public class BillItemController {
             }
 
             BillItem item = billItemService.addItem(
-                    shareCode, name, price, quantity);
+                    shareCode, name, price, quantity, taxRate(request));
 
-            return ResponseEntity.ok(Map.of(
-                    "id", item.getId(),
-                    "name", item.getName(),
-                    "price", item.getPrice(),
-                    "quantity", item.getQuantity(),
-                    "billId", item.getBillId()
-            ));
+            return ResponseEntity.ok(response(item));
 
         } catch (NoSuchElementException e) {
             return ResponseEntity.notFound().build();
@@ -66,13 +76,7 @@ public class BillItemController {
         try {
             List<BillItem> items = billItemService.getItems(shareCode);
 
-            return ResponseEntity.ok(items.stream().map(item -> Map.of(
-                    "id", item.getId(),
-                    "name", item.getName(),
-                    "price", item.getPrice(),
-                    "quantity", item.getQuantity(),
-                    "billId", item.getBillId()
-            )).toList());
+            return ResponseEntity.ok(items.stream().map(this::response).toList());
 
         } catch (NoSuchElementException e) {
             return ResponseEntity.notFound().build();
@@ -100,15 +104,9 @@ public class BillItemController {
             }
 
             BillItem item = billItemService.updateItem(
-                    shareCode, itemId, name, price, quantity);
+                    shareCode, itemId, name, price, quantity, request.containsKey("taxRate"), taxRate(request));
 
-            return ResponseEntity.ok(Map.of(
-                    "id", item.getId(),
-                    "name", item.getName(),
-                    "price", item.getPrice(),
-                    "quantity", item.getQuantity(),
-                    "billId", item.getBillId()
-            ));
+            return ResponseEntity.ok(response(item));
 
         } catch (NoSuchElementException e) {
             return ResponseEntity.notFound().build();
