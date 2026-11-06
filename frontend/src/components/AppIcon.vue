@@ -71,6 +71,11 @@ defineProps({ name: { type: String, required: true } })
     <template v-else-if="name === 'warning'">
       <path d="m12 3 10 18H2L12 3ZM12 9v5m0 3h.01" />
     </template>
+    <template v-else-if="name === 'image'">
+      <rect x="3" y="3" width="18" height="18" rx="3" />
+      <circle cx="8.5" cy="8.5" r="1.5" />
+      <path d="m21 15-5-5L5 21" />
+    </template>
     <path v-else-if="name === 'close'" d="m6 6 12 12M6 18 18 6" />
     <path v-else-if="name === 'check'" d="m5 12 4 4L19 6" />
   </svg>

@@ -8,6 +8,7 @@ import com.splitbite.entity.Bill;
 import com.splitbite.entity.Participant;
 import com.splitbite.repository.ParticipantRepository;
 import com.splitbite.repository.BillRepository;
+import com.splitbite.repository.ItemClaimRepository;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -18,14 +19,16 @@ public class ParticipantService {
     private final ParticipantRepository participantRepository;
     private final BillService billService;
     private final BillRepository bills;
+    private final ItemClaimRepository claims;
 
     public ParticipantService(
             ParticipantRepository participantRepository,
-            BillService billService, BillRepository bills) {
+            BillService billService, BillRepository bills, ItemClaimRepository claims) {
 
         this.participantRepository = participantRepository;
         this.billService = billService;
         this.bills = bills;
+        this.claims = claims;
     }
 
     public Participant joinBill(String shareCode, String name, String tokenHash) {
@@ -74,5 +77,20 @@ public class ParticipantService {
         bill.setHostParticipantId(person.getId());
         bills.save(bill);
         return person;
+    }
+
+    @Transactional
+    public void removeParticipant(String code, Long participantId) {
+        Bill bill = bills.findForUpdateByShareCode(code).orElseThrow(java.util.NoSuchElementException::new);
+        Participant person = participantRepository.findForUpdate(participantId).orElseThrow(java.util.NoSuchElementException::new);
+        if (!person.getBillId().equals(bill.getId())) throw new java.util.NoSuchElementException("Participant not found in this bill");
+        if (person.getId().equals(bill.getHostParticipantId()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The host cannot be removed from their own bill.");
+        // Lock the participant before releasing claims. Claim writes take the
+        // same lock, so no new selection can race into this removal transaction.
+        claims.deleteAllByParticipant_Id(person.getId());
+        claims.flush();
+        participantRepository.delete(person);
+        participantRepository.flush();
     }
 }

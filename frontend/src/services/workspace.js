@@ -2,6 +2,7 @@ import axios from 'axios'
 import { SAMPLE_SHARE_CODE } from '../domain/joinBill.js'
 import { resolveWorkspaceIdentity } from '../domain/workspaceIdentity.js'
 import { deleteReceiptItem } from './deleteReceiptItem.js'
+import { withoutParticipant } from '../domain/removeParticipant.js'
 import { cents, summarize } from '../domain/money'
 import {
   readSaved,
@@ -60,6 +61,7 @@ function seed() {
     },
     items,
     participants,
+    nextParticipantId: 5,
     claims,
     preference: { percent: 18 },
   }
@@ -88,10 +90,14 @@ export function joinSampleBill(name) {
     )
     if (!participant) {
       participant = {
-        id: Math.max(0, ...data.participants.map((person) => person.id)) + 1,
+        id: Math.max(
+          data.nextParticipantId || 1,
+          ...data.participants.map((person) => person.id + 1),
+        ),
         name: cleanName,
       }
       data.participants.push(participant)
+      data.nextParticipantId = participant.id + 1
     }
   })
   return { bill: data.bill, participant }
@@ -215,10 +221,14 @@ export async function addParticipant(code, isDemo, name) {
     let person
     updateDemo((data) => {
       person = {
-        id: Math.max(0, ...data.participants.map((p) => p.id)) + 1,
+        id: Math.max(
+          data.nextParticipantId || 1,
+          ...data.participants.map((p) => p.id + 1),
+        ),
         name: name.trim(),
       }
       data.participants.push(person)
+      data.nextParticipantId = person.id + 1
     })
     return person
   }
@@ -255,4 +265,17 @@ export async function toggleClaim(
       { participantId: person.id },
       participantOptions(code, person),
     )
+}
+
+export async function removeParticipant(code, isDemo, participantId, hostId) {
+  if (isDemo) {
+    updateDemo((data) =>
+      Object.assign(data, withoutParticipant(data, participantId, hostId)),
+    )
+    return
+  }
+  await api.delete(
+    `${path(code)}/participants/${participantId}`,
+    hostOptions(code),
+  )
 }

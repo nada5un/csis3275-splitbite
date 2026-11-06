@@ -58,12 +58,12 @@ public class ItemClaimService {
     public ItemClaim claimItem(
             String code, Long itemId, Long participantId) {
 
-        BillItem item = getValidItem(code, itemId, true);
-
         Participant participant = participantRepository
-                .findById(participantId)
+                .findForUpdate(participantId)
                 .orElseThrow(() ->
                     new NoSuchElementException("Participant not found"));
+
+        BillItem item = getValidItem(code, itemId, true);
 
         if (!participant.getBillId().equals(item.getBillId())) {
             throw new IllegalArgumentException(
@@ -90,6 +90,8 @@ public class ItemClaimService {
     public void unclaimItem(
             String code, Long itemId, Long participantId) {
 
+        participantRepository.findForUpdate(participantId)
+                .orElseThrow(() -> new NoSuchElementException("Participant not found"));
         getValidItem(code, itemId, true);
 
         ItemClaim claim = claimRepository

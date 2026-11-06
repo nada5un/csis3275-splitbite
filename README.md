@@ -304,12 +304,13 @@ SELECT * FROM ITEM_CLAIM;
 4. **Unclaimed items:** Their subtotal and corresponding tax/tip remain **unallocated** rather than being charged to someone else.
 5. **Exact reconciliation:** The sum of participant totals **plus** unallocated total should equal `grandTotal`.
 6. **No claims at all:** Tax and tip are unallocated alongside the food total.
+7. **Participant removal:** Overview → Manage people is host-only. Removing a guest clears their claims and revokes their key atomically. Shared portions recalculate; sole claims become unallocated. Receipt items and charge amounts remain intact. The linked host cannot be removed; a removed guest can join again as a new participant. See ACCESS.md for the API and test coverage.
 
 ## Known limitations / remaining work
 
 - Receipt OCR supports English JPG/PNG/WebP photos with mandatory user review. Unusual receipt layouts may need manual corrections; see the frontend guide for limits.
 - Local H2 files persist; deployment requires a durable database or volume and a backup/retention policy.
-- Anonymous access keys enforce host edits and personal claims. Production deployment still needs HTTPS and rate limits; keys do not currently expire or support revocation/account recovery.
+- Anonymous access keys enforce host edits and personal claims. Production deployment still needs HTTPS and rate limits; keys do not currently expire or support rotation/account recovery. Removing a participant revokes that person's key.
 - A host link restores the linked host's own profile, not another guest's selections. Older unlinked profiles require both original keys once; see ACCESS.md.
 - Validation is incomplete; monetary precision, excessively large inputs, malformed JSON, and concurrent claim requests need additional hardening.
 - Share codes have a database unique constraint; public read access still relies on possession of the code.

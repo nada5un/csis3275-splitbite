@@ -91,4 +91,17 @@ public class ParticipantController {
             return ResponseEntity.notFound().build();
         }
     }
+
+    @DeleteMapping("/{participantId}")
+    public ResponseEntity<Void> removeParticipant(@PathVariable String shareCode,
+            @PathVariable Long participantId,
+            @RequestHeader(value = "X-Host-Token", required = false) String token) {
+        try {
+            access.requireHost(shareCode, token);
+            participantService.removeParticipant(shareCode, participantId);
+            return ResponseEntity.noContent().build();
+        } catch (NoSuchElementException e) {
+            return ResponseEntity.notFound().build();
+        }
+    }
 }

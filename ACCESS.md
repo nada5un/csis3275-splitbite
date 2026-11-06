@@ -50,12 +50,13 @@ Vite proxies `/api` to port 8080 by default. Set `API_PROXY_TARGET` to use anoth
 | Add/edit/delete items; update charges | `X-Host-Token` |
 | Claim/unclaim | `X-Participant-Token`, matching the requested participant ID |
 
-Keys contain 256 random bits. Only SHA-256 hashes are stored in the database. Public reads return neither keys nor hashes. Host access does not permit modifying another participant's selections. Deleting a receipt line removes its claims atomically in the server transaction; the client never impersonates claimants.
+Keys contain 256 random bits. Only SHA-256 hashes are stored in the database. Public reads return neither keys nor hashes. Host access does not permit claiming/unclaiming as another participant. The host can remove a participant entirely through the separate host-only endpoint below. Deleting a receipt line removes its claims atomically in the server transaction; the client never impersonates claimants.
 
 Additional endpoints:
 
 - `GET /api/bills/{code}/access`: verifies the optional host key; only the verified host receives their linked participant profile.
 - `GET /api/bills/{code}/participants/me`: verifies a participant key.
+- `DELETE /api/bills/{code}/participants/{id}`: requires `X-Host-Token`; removes the participant and their claims in one transaction. The linked host cannot be removed (409); an absent/cross-bill participant returns 404. Old participant keys stop working.
 - `POST /api/bills/{code}/host-participant`: safely links an older host profile using both the host key and that participant's key, with `participantId` in the body.
 
 POST participants with a valid host header registers the creator's name once and links that participant to the bill. A repeated host registration with the same name reuses the same ID. A different name cannot silently replace the linked host.
@@ -70,7 +71,11 @@ The creator enters their display name once on Claim/My split. Afterward, reopeni
 
 For bills from the earlier unlinked-host implementation, refresh the original host tab once while it still has the participant key. The server verifies both keys before linking that existing ID; selections are preserved. If the original proof is gone, the server cannot safely guess the host from a public name or the participant order. Guest tabs without host access remain independent.
 
-Closing a guest tab can lose its private credential and require joining as a new participant. Keep the host link to restore creator access after closing its tab. Keys do not currently expire or support revocation/account recovery. Deployed traffic must use HTTPS. Share codes grant read access, so rate limits, backup/retention policy and deployment/network QA remain separate work.
+Closing a guest tab can lose its private credential and require joining as a new participant. Keep the host link to restore creator access after closing its tab. Keys do not currently expire or support rotation/account recovery; removing a participant revokes that person's key. Deployed traffic must use HTTPS. Share codes grant read access, so rate limits, backup/retention policy and deployment/network QA remain separate work.
+
+## Managing people
+
+In Overview, the host selects **Manage people → Remove** next to a guest. The confirmation shows their current food subtotal and selections, with Cancel focused first. Removal deletes their name and all current claims, including changes made after the confirmation opened. Receipt items, tax and tip amounts stay unchanged. Shared dishes are divided among remaining claimants; dishes with no remaining claimants and their corresponding tax/tip become unallocated. The removed tab loses its profile on refresh or the next 10-second update and can join afresh. Removal cannot be undone and is not a permanent ban: the share code still allows a new participant to join.
 
 ## Minimal API check (PowerShell)
 
@@ -91,8 +96,10 @@ Expected grand total: $14.40. Do not paste these private keys into ordinary gues
 
 ## Tests
 
-Run `./mvnw test` from `backend/` (Windows: `.\mvnw.cmd test`). Ten tests cover startup; host/guest/cross-bill permissions; private-key/hash non-disclosure; host profile recovery without duplicate people; older-profile binding; claimed-item deletion; concurrent duplicate claims; item precision; and real file-database close/reopen across application contexts. Tests use isolated memory/temporary databases.
+Run `./mvnw test` from `backend/` (Windows: `.\mvnw.cmd test`). Fourteen tests cover startup; host/guest/cross-bill permissions; private-key/hash non-disclosure; host profile recovery without duplicate people; older-profile binding; claimed-item deletion; concurrent duplicate claims; item precision; real file-database close/reopen; participant removal permissions, key revocation, shared/unallocated recalculation, transaction rollback, and simultaneous claim/removal. Tests use isolated memory/temporary databases.
 
-Run `npm test` from `frontend/` (65 tests), then `npm run build`. Tests cover calculations, secure rejoining, per-tab credentials, host-link recovery, legacy linking with both keys, deletion, receipt parsing and item/tax import failures.
+Run `npm test` from `frontend/` (72 tests), then `npm run build`. Tests cover calculations, secure rejoining, per-tab credentials, host-link recovery, legacy linking with both keys, deletion, participant removal/recalculation, revoked credential cleanup, receipt parsing, item/tax import failures, amount-only copying, and asynchronous PNG clipboard writes/failures.
+
+Participant-removal browser QA used synthetic data on separate ports/database: host Sally saw Manage people and a protected own card; guest Tom saw no management controls. Cancel preserved both people and claims. After server removal, Tom's refreshed tab displayed the removal notice and name form; Sally's food returned from $26 to $40 and the grand total remained $51.70. The confirmation was checked at 1440, 390 and 320 pixels, including default Cancel focus and no horizontal overflow. Restart the backend after applying this endpoint update.
 
 Browser QA used a separate backend/database and frontend origin: create a bill, add $12 food and $0.60 tax, register Sally once, claim food, then reopen a host link copied before registration. The new tab restored Sally without a name form, allowed her own unclaim/reclaim, and showed `(you)` in Overview. A guest Tom tab could share the item but had no item-edit controls and disabled charge fields. After restarting that backend, Sally and Tom still owed $7.20 each, and H2 Console queries confirmed one bill, two participant IDs and two claims. The console was verified through the opt-in local profile. Existing user servers and data were not used for these mutations.

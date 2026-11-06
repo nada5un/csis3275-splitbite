@@ -29,3 +29,7 @@ export function rememberParticipant(code, participant) {
   participants.remember(code, participant)
   activeParticipant.value = participant
 }
+export function clearParticipant(code) {
+  participants.forget(code)
+  activeParticipant.value = null
+}

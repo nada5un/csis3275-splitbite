@@ -289,6 +289,18 @@ h1 span { color: var(--coral); }
 .person-card-heading > strong { font-size: 21px; }
 .person-card-heading p { font-size: 12px; }
 .person-item-list { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 12px !important; overflow-wrap: anywhere; }
+.people-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 18px 0; flex-wrap: wrap; }
+.people-heading .owes-heading { margin: 0; }
+.manage-people-button, .remove-person-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; border: 1px solid var(--border); border-radius: 999px; padding: 8px 14px; background: white; font-size: 13px; font-weight: 600; cursor: pointer; }
+.manage-people-button svg { width: 16px; height: 16px; }
+.manage-people-button[aria-pressed="true"] { color: var(--rust); border-color: #ffc5b4; background: #fff1ea; }
+.management-hint { margin: -4px 0 16px; font-size: 14px; line-height: 1.5; }
+.person-management { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); min-height: 44px; font-size: 13px; }
+.remove-person-button { color: var(--rust); background: #fff7f3; border-color: #f3d6ca; }
+.remove-person-button:hover { background: #ffe8dd; }
+.host-person-label { color: var(--muted); padding: 8px 0; }
+.remove-person-button svg { width: 16px; height: 16px; }
+.owes-heading:focus { outline: none; }
 .refresh-row { display: flex; gap: 12px; align-items: center; padding-block: 24px; }
 .refresh-row > span, .refresh-row button { font-size: 12px; }
 .workspace-loading { padding-block: 48px; color: var(--muted); }

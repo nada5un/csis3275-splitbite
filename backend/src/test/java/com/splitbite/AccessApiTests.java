@@ -23,6 +23,8 @@ class AccessApiTests {
     @LocalServerPort int port;
     @Autowired BillRepository bills;
     @Autowired ParticipantRepository people;
+    @Autowired com.splitbite.service.ParticipantService participantService;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
     final HttpClient http = HttpClient.newHttpClient();
     final JsonMapper json = JsonMapper.builder().build();
     record Reply(int status, JsonNode body, String raw) {}
@@ -153,6 +155,83 @@ class AccessApiTests {
         assertFalse(call("GET", base + "/access", null, null, null).body().has("participant"));
         assertEquals(403, call("POST", claims, "{\"participantId\":" + guest.get("id").asLong() + "}", "X-Participant-Token", host).status());
         assertEquals(204, call("DELETE", claims + "/" + owner.get("id").asLong(), null, "X-Participant-Token", host).status());
+    }
+
+    @Test void onlyTheCorrectHostCanRemoveGuestsAndTheHostCannotBeRemoved() throws Exception {
+        var bill = create(); var other = create();
+        String code = bill.get("shareCode").asString(), base = "/bills/" + code;
+        String host = bill.get("hostToken").asString();
+        var owner = call("POST", base + "/participants", "{\"name\":\"Host\"}", "X-Host-Token", host).body();
+        var guest = join(code, "Tom"); var outsider = join(other.get("shareCode").asString(), "Alex");
+        String target = base + "/participants/" + guest.get("id").asLong();
+        for (String key : List.of("invalid", guest.get("participantToken").asString(), other.get("hostToken").asString()))
+            assertEquals(403, call("DELETE", target, null, "X-Host-Token", key).status());
+        assertEquals(403, call("DELETE", target, null, null, null).status());
+        assertEquals(409, call("DELETE", base + "/participants/" + owner.get("id").asLong(), null, "X-Host-Token", host).status());
+        assertEquals(404, call("DELETE", base + "/participants/" + outsider.get("id").asLong(), null, "X-Host-Token", host).status());
+        assertEquals(2, call("GET", base + "/participants", null, null, null).body().size());
+        assertEquals(204, call("DELETE", target, null, "X-Host-Token", host).status());
+        assertEquals(404, call("DELETE", target, null, "X-Host-Token", host).status());
+        assertEquals(1, call("GET", base + "/participants", null, null, null).body().size());
+    }
+
+    @Test void removalReleasesClaimsRecalculatesSharedFoodAndRevokesTheOldKey() throws Exception {
+        var bill = create(); String code = bill.get("shareCode").asString(), base = "/bills/" + code;
+        var shared = item(bill, "10.01"); var sole = item(bill, "5.00");
+        var sally = join(code, "Sally"); var tom = join(code, "Tom");
+        for (var person : List.of(sally, tom)) assertEquals(200, call("POST", base + "/items/" + shared.get("id").asLong() + "/claims",
+                "{\"participantId\":" + person.get("id").asLong() + "}", "X-Participant-Token", person.get("participantToken").asString()).status());
+        String soleClaims = base + "/items/" + sole.get("id").asLong() + "/claims";
+        assertEquals(200, call("POST", soleClaims, "{\"participantId\":" + tom.get("id").asLong() + "}", "X-Participant-Token", tom.get("participantToken").asString()).status());
+        assertEquals(200, call("PUT", base + "/charges", "{\"tax\":1.23,\"tipPercent\":18}", "X-Host-Token", bill.get("hostToken").asString()).status());
+        var before = call("GET", base + "/summary", null, null, null).body();
+        assertEquals(204, call("DELETE", base + "/participants/" + tom.get("id").asLong(), null, "X-Host-Token", bill.get("hostToken").asString()).status());
+        var after = call("GET", base + "/summary", null, null, null).body();
+        assertEquals(1, after.get("participants").size());
+        assertEquals(sally.get("id").asLong(), after.get("participants").get(0).get("participantId").asLong());
+        assertEquals("10.01", after.get("participants").get(0).get("subtotal").decimalValue().toPlainString());
+        assertEquals(0, new java.math.BigDecimal("5.00").compareTo(after.get("unclaimedSubtotal").decimalValue()));
+        for (String key : List.of("subtotal", "tax", "tip", "grandTotal")) assertEquals(before.get(key), after.get(key));
+        assertEquals(0, after.get("grandTotal").decimalValue().compareTo(after.get("participants").get(0).get("total").decimalValue().add(after.get("unallocatedTotal").decimalValue())));
+        assertEquals(2, call("GET", base + "/items", null, null, null).body().size());
+        assertEquals(0, call("GET", soleClaims, null, null, null).body().size());
+        assertEquals(403, call("GET", base + "/participants/me", null, "X-Participant-Token", tom.get("participantToken").asString()).status());
+        assertEquals(403, call("POST", soleClaims, "{\"participantId\":" + tom.get("id").asLong() + "}", "X-Participant-Token", tom.get("participantToken").asString()).status());
+        assertNotEquals(tom.get("id").asLong(), join(code, "Tom").get("id").asLong());
+    }
+
+    @Test void removalRollsBackBothThePersonAndTheirClaimsTogether() throws Exception {
+        var bill = create(); String code = bill.get("shareCode").asString(), base = "/bills/" + code;
+        var dish = item(bill, "12.00"); var guest = join(code, "Tom");
+        String claims = base + "/items/" + dish.get("id").asLong() + "/claims";
+        assertEquals(200, call("POST", claims, "{\"participantId\":" + guest.get("id").asLong() + "}", "X-Participant-Token", guest.get("participantToken").asString()).status());
+        assertThrows(IllegalStateException.class, () -> new org.springframework.transaction.support.TransactionTemplate(transactions).execute(status -> {
+            participantService.removeParticipant(code, guest.get("id").asLong());
+            throw new IllegalStateException("Simulated failure before commit");
+        }));
+        assertTrue(people.existsById(guest.get("id").asLong()));
+        assertEquals(1, call("GET", claims, null, null, null).body().size());
+    }
+
+    @Test void simultaneousClaimAndRemovalCannotLeaveOrphanSelections() throws Exception {
+        for (int attempt = 0; attempt < 6; attempt++) {
+            var bill = create(); String code = bill.get("shareCode").asString(), base = "/bills/" + code;
+            var dish = item(bill, "12.00"); var guest = join(code, "Tom");
+            String claims = base + "/items/" + dish.get("id").asLong() + "/claims";
+            var claimRequest = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api" + claims))
+                    .header("Content-Type", "application/json").header("X-Participant-Token", guest.get("participantToken").asString())
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"participantId\":" + guest.get("id").asLong() + "}")).build();
+            var removeRequest = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api" + base + "/participants/" + guest.get("id").asLong()))
+                    .header("X-Host-Token", bill.get("hostToken").asString()).DELETE().build();
+            var claim = http.sendAsync(claimRequest, HttpResponse.BodyHandlers.ofString());
+            var remove = http.sendAsync(removeRequest, HttpResponse.BodyHandlers.ofString());
+            CompletableFuture.allOf(claim, remove).join();
+            assertEquals(204, remove.join().statusCode(), remove.join().body());
+            assertTrue(List.of(200, 403, 404).contains(claim.join().statusCode()), claim.join().body());
+            assertEquals(0, call("GET", claims, null, null, null).body().size());
+            assertEquals(0, call("GET", base + "/participants", null, null, null).body().size());
+            assertEquals(200, call("GET", base + "/summary", null, null, null).status());
+        }
     }
 
     @Test void olderHostParticipantCanOnlyBeLinkedUsingBothPrivateKeys() throws Exception {

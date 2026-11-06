@@ -81,7 +81,13 @@ The host enters their name once on Claim/My split. The server links that partici
 
 For older unlinked profiles, refresh the original host tab once while it still has both valid keys. The server verifies both before linking the existing profile, preserving selections. A public display name alone is never used for recovery. See [ACCESS.md](../ACCESS.md) for startup, persistence and API details.
 
+## Copying your split
+
+My split offers **Copy amount**, which copies a bare decimal such as `28.96` for pasting into a payment field, and **Copy image**, which copies the visible receipt card as a PNG (without navigation or buttons). Rendering stays in the browser. Image copying requires a supported browser and HTTPS/localhost. Unsupported environments show **Save image**; if a clipboard write is refused, the button changes to Save image for an explicit PNG download. If text copying is blocked, a selectable amount field is shown instead. No bill or claim data is changed.
+
 ## Participant identity across tabs
+
+The host can open **Overview → Manage people** to reveal small Remove controls. The host's own card is protected. Confirmation shows the selected person's food and subtotal; cancellation leaves the bill untouched. Confirming removes that person's profile and claims together, recalculates shared portions, and leaves receipt/charge amounts intact. The removed guest sees an explanation on refresh or the next update, then may join as a new participant. This is removal, not a permanent ban.
 
 The active participant is stored in `sessionStorage` per bill and per tab. Refreshing or navigating within that tab keeps the person. Opening a share link and joining as somebody else changes only that tab; bill contents and claims remain shared. A duplicated tab may initially inherit a browser-provided copy of the opener's session, but later joins remain independent. Closing a tab can require joining again. If storage is blocked, identity lasts only in memory until reload.
 

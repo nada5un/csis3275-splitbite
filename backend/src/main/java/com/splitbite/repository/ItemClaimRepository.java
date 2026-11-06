@@ -11,6 +11,7 @@ public interface ItemClaimRepository
 
     List<ItemClaim> findByItem_Id(Long itemId);
     void deleteAllByItem_Id(Long itemId);
+    void deleteAllByParticipant_Id(Long participantId);
 
     Optional<ItemClaim> findByItem_IdAndParticipant_Id(
             Long itemId, Long participantId);

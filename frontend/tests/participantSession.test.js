@@ -7,6 +7,7 @@ function storage() {
   return {
     getItem: (key) => data.get(key) ?? null,
     setItem: (key, value) => data.set(key, value),
+    removeItem: (key) => data.delete(key),
   }
 }
 test('Sally and Tom keep separate identities in the same bill after refresh and reload', () => {
@@ -72,4 +73,26 @@ test('blocked browser storage falls back to memory isolated to each tab', () => 
   tom.remember('8FF5Y7', { id: 2, name: 'Tom' })
   assert.equal(sally.read('8FF5Y7').name, 'Sally')
   assert.equal(tom.read('8FF5Y7').name, 'Tom')
+})
+test('forgetting a removed person clears storage and memory only for their bill', () => {
+  const data = storage(),
+    session = createParticipantSession(() => data)
+  session.remember('ABC123', { id: 1, name: 'Sally' })
+  session.remember('DEF456', { id: 2, name: 'Tom' })
+  session.forget('abc123')
+  assert.equal(session.read('ABC123'), null)
+  assert.equal(createParticipantSession(() => data).read('ABC123'), null)
+  assert.equal(session.read('DEF456').name, 'Tom')
+  session.remember('ABC123', { id: 3, name: 'Sally' })
+  assert.equal(session.read('ABC123').id, 3)
+})
+test('revoked credentials stay forgotten even when browser storage cannot be cleared', () => {
+  const data = storage(),
+    session = createParticipantSession(() => data)
+  session.remember('ABC123', { id: 1, name: 'Sally' })
+  data.removeItem = () => {
+    throw new Error('Storage read only')
+  }
+  session.forget('ABC123')
+  assert.equal(session.read('ABC123'), null)
 })

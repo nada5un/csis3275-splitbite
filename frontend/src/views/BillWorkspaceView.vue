@@ -16,8 +16,10 @@ import {
 import AppIcon from '../components/AppIcon.vue'
 import ItemDialog from '../components/ItemDialog.vue'
 import ReceiptScanDialog from '../components/ReceiptScanDialog.vue'
+import RemoveParticipantDialog from '../components/RemoveParticipantDialog.vue'
 import ShareCodeCard from '../components/ShareCodeCard.vue'
 import TotalsCard from '../components/TotalsCard.vue'
+import SummaryExportActions from '../components/SummaryExportActions.vue'
 import { cents, money } from '../domain/money'
 import { hostTokenFromHash, privateHostLink } from '../domain/billAccess.js'
 import { billErrorMessage } from '../services/bills'
@@ -28,6 +30,7 @@ import {
   saveItem,
   setCharges,
   toggleClaim,
+  removeParticipant,
 } from '../services/workspace'
 import {
   activeParticipant,
@@ -35,6 +38,7 @@ import {
   rememberParticipant,
   readHostToken,
   rememberHostToken,
+  clearParticipant,
 } from '../state/session'
 
 const route = useRoute(),
@@ -55,11 +59,15 @@ const data = shallowRef(null),
   loading = ref(true),
   busy = ref(false),
   error = ref(''),
+  removedNotice = ref(''),
   toast = ref(null)
 const itemDialog = ref(null),
   receiptDialog = ref(null),
   deleteDialog = ref(null),
   deleting = ref(null)
+const removePersonDialog = ref(null)
+const managingPeople = ref(false)
+const personalReceipt = ref(null)
 const name = ref(''),
   filter = ref('All'),
   tax = ref('0.00'),
@@ -161,10 +169,22 @@ async function refresh(forceDraft = false, first = false) {
     if (!isDemo.value && result.identity)
       rememberParticipant(code.value, result.identity)
     const saved = readParticipant(isDemo.value ? 'demo' : code.value)
+    if (
+      saved &&
+      !result.identity &&
+      !result.participants.some((p) => p.id === saved.id)
+    ) {
+      removedNotice.value = `${saved.name}, you are no longer a participant in this bill. Your previous selections have been released.`
+      if (!isDemo.value) clearParticipant(code.value)
+    }
     const current = isDemo.value
-      ? result.participants.find(
-          (p) => p.id === saved?.id && p.name === saved.name,
-        ) || result.participants.find((p) => p.id === 4)
+      ? saved
+        ? result.participants.find(
+            (p) => p.id === saved?.id && p.name === saved.name,
+          )
+        : removedNotice.value
+          ? null
+          : result.participants.find((p) => p.id === 4)
       : result.identity
     activeParticipant.value = current
       ? { ...current, avatarColor: avatarColor(current.id) }
@@ -192,6 +212,7 @@ watch(
       return
     }
     filter.value = 'All'
+    removedNotice.value = ''
     refresh(true, true)
   },
   { immediate: true },
@@ -352,6 +373,7 @@ async function join() {
   try {
     const joined = await addParticipant(code.value, isDemo.value, name.value)
     rememberParticipant(isDemo.value ? 'demo' : code.value, joined)
+    removedNotice.value = ''
     await refresh()
     notify(`Welcome, ${joined.name}`)
   } catch (cause) {
@@ -382,20 +404,6 @@ function itemLabel(detail) {
   const count = (data.value.claims[detail.itemId] || []).length
   return `${detail.name}${count > 1 ? ` (1/${count})` : ''}`
 }
-async function copySummary() {
-  const value = mine.value
-  if (!value) return
-  const text = `${value.name}'s Split — ${data.value.bill.name}\n${value.items.map((item) => `${itemLabel(item)}: ${money(item.amount)}`).join('\n')}\nFood: ${money(value.subtotal)}\nTax: ${money(value.tax)}\nTip: ${money(value.tip)}\nYou owe: ${money(value.total)} CAD`
-  try {
-    await navigator.clipboard.writeText(text)
-    notify('Your summary was copied')
-  } catch {
-    notify(
-      'Couldn’t copy. Please select the summary text and copy it manually.',
-      true,
-    )
-  }
-}
 async function copyHostLink() {
   if (!canEdit.value || isDemo.value) return
   try {
@@ -415,6 +423,60 @@ async function copyHostLink() {
       'Couldn’t copy your host link. Keep this tab open to retain editing access.',
       true,
     )
+  }
+}
+
+async function askRemovePerson(row) {
+  if (busy.value || !canEdit.value || row.participantId === person.value?.id)
+    return
+  busy.value = true
+  await refresh()
+  busy.value = false
+  if (error.value) return
+  const current = summary.value?.participants.find(
+    (p) => p.participantId === row.participantId,
+  )
+  if (!current) return notify('This participant has already left the bill.')
+  if (!canEdit.value || current.participantId === person.value?.id) return
+  await removePersonDialog.value.open(current)
+}
+
+async function confirmRemovePerson(row) {
+  if (
+    busy.value ||
+    !canEdit.value ||
+    !row ||
+    row.participantId === person.value?.id
+  )
+    return
+  busy.value = true
+  try {
+    await removeParticipant(
+      code.value,
+      isDemo.value,
+      row.participantId,
+      person.value?.id,
+    )
+    removePersonDialog.value.complete()
+    await refresh(true)
+    notify(
+      error.value
+        ? `Removed ${row.name}. Refresh the bill to see the updated splits.`
+        : `Removed ${row.name}. Selections and splits have been updated.`,
+      !!error.value,
+    )
+    await nextTick()
+    document.querySelector('#owes-heading')?.focus()
+  } catch (cause) {
+    removePersonDialog.value.setError(
+      cause.response?.status === 404
+        ? 'This participant is no longer on this bill. Close this window and refresh.'
+        : cause.response?.status === 409
+          ? 'Participant access changed. Refresh the bill; the host must remain on the bill.'
+          : billErrorMessage(cause),
+    )
+  } finally {
+    busy.value = false
   }
 }
 polling = setInterval(() => {
@@ -494,6 +556,9 @@ onBeforeUnmount(() => {
         Claim.
       </p>
 
+      <p v-if="removedNotice" class="workspace access-note" role="status">
+        {{ removedNotice }}
+      </p>
       <div v-if="section === 'items'" class="workspace workspace-grid">
         <section>
           <div class="receipt-title">
@@ -826,7 +891,7 @@ onBeforeUnmount(() => {
       </section>
 
       <section v-else-if="section === 'split' && mine" class="split-workspace">
-        <article class="personal-receipt">
+        <article ref="personalReceipt" class="personal-receipt">
           <header>
             <span
               class="avatar"
@@ -867,13 +932,11 @@ onBeforeUnmount(() => {
             <p class="muted">CAD · tax and tip split by what you ordered</p>
           </footer>
         </article>
-        <button
-          class="button button-primary workspace-continue"
-          type="button"
-          @click="copySummary"
-        >
-          <AppIcon name="copy" />Copy My Summary
-        </button>
+        <SummaryExportActions
+          :amount="Number(mine.total)"
+          :receipt="personalReceipt"
+          @notice="notify"
+        />
         <div class="summary-actions">
           <button
             class="button button-secondary"
@@ -939,7 +1002,26 @@ onBeforeUnmount(() => {
               >
             </div>
           </div>
-          <h2 class="owes-heading">Who owes what</h2>
+          <div class="people-heading">
+            <h2 id="owes-heading" class="owes-heading" tabindex="-1">
+              Who owes what
+            </h2>
+            <button
+              v-if="canEdit && summary.participants.length"
+              class="manage-people-button"
+              type="button"
+              :aria-pressed="managingPeople"
+              :disabled="busy"
+              @click="managingPeople = !managingPeople"
+            >
+              <AppIcon :name="managingPeople ? 'check' : 'users'" />
+              {{ managingPeople ? 'Done' : 'Manage people' }}
+            </button>
+          </div>
+          <p v-if="canEdit && managingPeople" class="management-hint muted">
+            Remove someone who joined by mistake. Their dishes will be released
+            and shared portions recalculated.
+          </p>
           <p v-if="!summary.participants.length" class="workspace-card muted">
             No one has joined yet. Share the code with your table.
           </p>
@@ -974,6 +1056,25 @@ onBeforeUnmount(() => {
                     : 'No items claimed yet'
                 }}
               </p>
+              <div v-if="canEdit && managingPeople" class="person-management">
+                <span
+                  v-if="row.participantId === person?.id"
+                  class="host-person-label"
+                  >Host · you</span
+                >
+                <template v-else
+                  ><span class="muted">Participant</span
+                  ><button
+                    class="remove-person-button"
+                    type="button"
+                    :aria-label="`Remove ${row.name}`"
+                    :disabled="busy"
+                    @click="askRemovePerson(row)"
+                  >
+                    <AppIcon name="trash" />Remove
+                  </button></template
+                >
+              </div>
             </li>
           </ul>
         </section>
@@ -1008,6 +1109,11 @@ onBeforeUnmount(() => {
     </template>
   </template>
   <ItemDialog ref="itemDialog" :busy="busy" @save="submitItem" />
+  <RemoveParticipantDialog
+    ref="removePersonDialog"
+    :busy="busy"
+    @remove="confirmRemovePerson"
+  />
   <ReceiptScanDialog
     v-if="section === 'items'"
     :key="code"
