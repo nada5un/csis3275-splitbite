@@ -23,6 +23,6 @@ COPY --from=backend --chown=splitbite:splitbite /build/backend/target/backend-0.
 USER splitbite
 ENV SPRING_PROFILES_ACTIVE=deploy
 # Leave space for metaspace, native memory and Tomcat on a small free instance.
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=55 -XX:+UseSerialGC -XX:ActiveProcessorCount=2"
+ENV JAVA_TOOL_OPTIONS="-Xms64m -Xmx192m -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=48m -XX:MaxDirectMemorySize=32m -Xss512k -XX:+UseSerialGC -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1"
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
