@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
+import TaxRateSelect from './TaxRateSelect.vue'
 import ReceiptPhotoAdjuster from './ReceiptPhotoAdjuster.vue'
 import { receiptTaxCents, validReceiptItem } from '../domain/receipt.js'
 import { importReceipt } from '../domain/receiptImport.js'
@@ -10,7 +11,7 @@ import {
   recognizeReceipt,
 } from '../services/receiptOcr.js'
 import { prepareReceiptPhoto } from '../services/receiptPhotoInput.js'
-import { taxOptions, validTaxRate } from '../domain/itemTax.js'
+import { validTaxRate } from '../domain/itemTax.js'
 
 const props = defineProps({
   busy: Boolean,
@@ -72,7 +73,8 @@ const invalid = computed(() =>
 const subtotalMatches = computed(
   () =>
     !invalid.value &&
-    Math.round(total.value * 100) + savedSubtotal.value === receiptSubtotal.value,
+    Math.round(total.value * 100) + savedSubtotal.value ===
+      receiptSubtotal.value,
 )
 const pendingTax = computed(
   () => !!detectedTax.value && applyReceiptTax.value && !taxSaved.value,
@@ -276,7 +278,8 @@ async function save() {
     const result = await importReceipt([...selected.value], requestedTax, {
       saveItem: props.save,
       itemSaved: (row) => {
-        savedSubtotal.value += Math.round(Number(row.price) * 100) * Number(row.quantity)
+        savedSubtotal.value +=
+          Math.round(Number(row.price) * 100) * Number(row.quantity)
         removeRow(row.id)
         savedCount.value++
       },
@@ -556,26 +559,15 @@ defineExpose({ open })
                   : 'Check details'
               }}</strong>
             </div>
-            <label
-              v-if="grocery"
-              :for="`scan-rate-${row.id}`"
-              class="scan-rate-label"
-              >Tax on this item
-              <select
+            <div v-if="grocery" class="scan-rate-label">
+              <label :for="`scan-rate-${row.id}`">Tax on this item</label>
+              <TaxRateSelect
                 :id="`scan-rate-${row.id}`"
                 v-model="row.taxRate"
                 :disabled="busy"
                 :aria-label="`Item ${index + 1} tax rate`"
-              >
-                <option
-                  v-for="option in taxOptions"
-                  :key="option.value"
-                  :value="option.value"
-                >
-                  {{ option.label }}
-                </option>
-              </select>
-            </label>
+              />
+            </div>
             <p v-if="row.note" class="scan-row-note">
               <AppIcon name="warning" />{{ row.note }}
             </p>

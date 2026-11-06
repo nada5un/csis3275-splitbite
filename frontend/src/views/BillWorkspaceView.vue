@@ -15,18 +15,14 @@ import {
 } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import ItemDialog from '../components/ItemDialog.vue'
+import TaxRateSelect from '../components/TaxRateSelect.vue'
 import ReceiptScanDialog from '../components/ReceiptScanDialog.vue'
 import RemoveParticipantDialog from '../components/RemoveParticipantDialog.vue'
 import ShareCodeCard from '../components/ShareCodeCard.vue'
 import TotalsCard from '../components/TotalsCard.vue'
 import SummaryExportActions from '../components/SummaryExportActions.vue'
 import { cents, money } from '../domain/money'
-import {
-  itemTaxAllocation,
-  itemTaxLabel,
-  taxOptions,
-  validTaxRate,
-} from '../domain/itemTax.js'
+import { itemTaxAllocation, itemTaxLabel } from '../domain/itemTax.js'
 import {
   hostTokenFromHash,
   privateHostLink,
@@ -136,7 +132,8 @@ const taxDirty = computed(
     (cents(tax.value || 0) !== cents(data.value.bill.tax) ||
       cents(draftTip.value) !== cents(data.value.bill.tip) ||
       percent.value !== data.value.preference.percent ||
-      (taxMode.value === 'ITEMIZED' && data.value.bill.taxReviewRequired) ||
+      (taxMode.value === 'ITEMIZED' &&
+        data.value.bill.taxReviewRequired) ||
       taxMode.value !== (data.value.bill.taxMode || 'PROPORTIONAL') ||
       (taxMode.value === 'ITEMIZED' &&
         items.value.some(
@@ -838,30 +835,12 @@ onBeforeUnmount(() => {
                     <label :for="`item-tax-${item.id}`" class="sr-only"
                       >Tax rate for {{ item.name }}</label
                     >
-                    <select
+                    <TaxRateSelect
                       :id="`item-tax-${item.id}`"
                       v-model="itemTaxRates[item.id]"
-                      class="item-tax-select"
-                    >
-                      <option
-                        v-for="option in taxOptions"
-                        :key="option.value"
-                        :value="option.value"
-                      >
-                        {{ option.label }}
-                      </option>
-                      <option
-                        v-if="
-                          validTaxRate(itemTaxRates[item.id]) &&
-                          ![0, 5, 7, 12].includes(
-                            Number(itemTaxRates[item.id]),
-                          )
-                        "
-                        :value="itemTaxRates[item.id]"
-                      >
-                        {{ itemTaxRates[item.id] }}%
-                      </option>
-                    </select>
+                      :aria-label="`Tax rate for ${item.name}`"
+                      :disabled="busy || !canEdit"
+                    />
                     <span class="muted">{{
                       draftItemTaxes.needsReview
                         ? 'Check rates'

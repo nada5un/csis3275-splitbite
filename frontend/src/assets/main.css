@@ -374,6 +374,7 @@ h1 span { color: var(--coral); }
   font-size: 13px;
 }
 .item-tax-controls {
+  width: min(260px, 45%);
   display: grid;
   gap: 8px;
   justify-items: end;

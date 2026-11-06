@@ -1,8 +1,8 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
+import TaxRateSelect from './TaxRateSelect.vue'
 import { cents, money } from '../domain/money'
-import { taxOptions } from '../domain/itemTax.js'
 const props = defineProps({ busy: Boolean, itemized: Boolean })
 const emit = defineEmits(['save'])
 const dialog = ref(null),
@@ -170,19 +170,12 @@ defineExpose({
             <span class="muted">· optional for restaurant bills</span>
           </summary>
           <label for="item-tax-rate">Tax on this item</label>
-          <select
+          <TaxRateSelect
             id="item-tax-rate"
             v-model="taxRate"
-            class="item-tax-select"
-          >
-            <option
-              v-for="option in taxOptions"
-              :key="option.value"
-              :value="option.value"
-            >
-              {{ option.label }}
-            </option>
-          </select>
+            :disabled="busy"
+            aria-label="Tax on this item"
+          />
           <p class="muted">
             Used when Tax &amp; Tip is set to By item tax. Choose No tax
             for exempt products.
