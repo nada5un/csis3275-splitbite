@@ -1,6 +1,6 @@
 // Item numbers are identifiers, not quantities. Restrict this parser to retail
 // receipts with several numbered product rows so restaurant quantities keep working.
-export function groceryReceipt(text) {
+export function groceryReceipt(text, taxContext) {
   const lines = String(text)
     .split(/\r?\n/)
     .map((line) => line.trim().replace(/\s+/g, ' '))
@@ -8,7 +8,8 @@ export function groceryReceipt(text) {
     /^\D{0,2}(\d{4,8})\s+(.+?)\s+\$?(\d+[.,]\d{2})\s*(-)?\s*([A-Z ]{0,4})$/i
   if (lines.filter((line) => sku.test(line)).length < 3) return null
   const bcCostco =
-    /costco|whole(?:sale|>|["']{2})/i.test(text) && /\bBC\b/i.test(text)
+    taxContext === 'BC_COSTCO' ||
+    (/costco|whole(?:sale|>|["']{2})/i.test(text) && /\bBC\b/i.test(text))
   const items = [],
     warnings = []
   for (const line of lines) {
@@ -59,5 +60,11 @@ export function groceryReceipt(text) {
       note: bcCostco ? '' : 'Choose the tax rate printed for this item.',
     })
   }
-  return { items, grocery: true, groceryWarnings: warnings, skipped: [] }
+  return {
+    items,
+    grocery: true,
+    groceryTaxContext: bcCostco ? 'BC_COSTCO' : null,
+    groceryWarnings: warnings,
+    skipped: [],
+  }
 }

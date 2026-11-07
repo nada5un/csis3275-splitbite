@@ -31,7 +31,13 @@ const stage = ref('choose'),
   rows = ref([]),
   rawText = ref(''),
   receiptSubtotal = ref(null),
+  subtotalCorrection = ref(null),
   error = ref('')
+const checkedSubtotal = computed(() =>
+  subtotalCorrection.value === null
+    ? receiptSubtotal.value
+    : receiptTaxCents(subtotalCorrection.value),
+)
 const status = ref(''),
   progress = ref(0),
   savedCount = ref(0),
@@ -74,7 +80,7 @@ const subtotalMatches = computed(
   () =>
     !invalid.value &&
     Math.round(total.value * 100) + savedSubtotal.value ===
-      receiptSubtotal.value,
+      checkedSubtotal.value,
 )
 const pendingTax = computed(
   () => !!detectedTax.value && applyReceiptTax.value && !taxSaved.value,
@@ -89,6 +95,10 @@ const canSave = computed(
     !invalidTax.value &&
     groceryReady.value,
 )
+function editSubtotal() {
+  subtotalCorrection.value = (receiptSubtotal.value / 100).toFixed(2)
+  confirmedRates.value = false
+}
 const saveLabel = computed(() => {
   if (props.busy || saving.value) return 'Saving…'
   if (!selected.value.length && pendingTax.value)
@@ -129,6 +139,7 @@ function close() {
   rows.value = []
   rawText.value = ''
   receiptSubtotal.value = null
+  subtotalCorrection.value = null
   resetTax()
   releasePhoto()
   if (fileInput.value) fileInput.value.value = ''
@@ -149,6 +160,7 @@ async function choose(event) {
   rows.value = []
   rawText.value = ''
   receiptSubtotal.value = null
+  subtotalCorrection.value = null
   resetTax()
   savedCount.value = 0
   savedSubtotal.value = 0
@@ -208,6 +220,7 @@ async function scan() {
     confirmedRates.value = false
     groceryWarnings.value = result.groceryWarnings || []
     receiptSubtotal.value = result.receiptSubtotal
+    subtotalCorrection.value = null
     detectedTax.value =
       result.tax ||
       (grocery.value
@@ -464,14 +477,42 @@ defineExpose({ open })
               : 'Check the items and prices'
           }}</strong>
           <p>
-            Receipt subtotal {{ money(receiptSubtotal / 100) }} · Selected
-            items
+            Receipt subtotal
+            {{
+              checkedSubtotal === null
+                ? 'Check details'
+                : money(checkedSubtotal / 100)
+            }}
+            · Selected items
             {{ invalid ? 'Check details' : money(total) }}
           </p>
           <p v-if="!subtotalMatches">
             Some items may be missing, excluded, or read incorrectly. Check
             against the photo before adding.
           </p>
+          <button
+            v-if="subtotalCorrection === null"
+            type="button"
+            class="scan-subtotal-edit"
+            @click="editSubtotal"
+          >
+            Correct receipt subtotal
+          </button>
+          <label v-else class="scan-subtotal-correction">
+            Subtotal printed on the receipt ($)
+            <input
+              v-model="subtotalCorrection"
+              type="text"
+              inputmode="decimal"
+              :disabled="busy || saving"
+              :aria-invalid="checkedSubtotal === null"
+              @input="confirmedRates = false"
+            />
+            <span
+              >Copy the printed subtotal, before tax. Check missing items
+              separately.</span
+            >
+          </label>
         </div>
       </div>
       <p v-else-if="rows.length" class="muted scan-review-description">
@@ -1121,6 +1162,39 @@ defineExpose({ open })
 }
 .scan-tax-saved {
   color: #226444;
+}
+.scan-subtotal-edit {
+  margin-top: 8px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.scan-subtotal-correction {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 14px;
+}
+.scan-subtotal-correction input {
+  box-sizing: border-box;
+  width: min(100%, 220px);
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #ddd;
+  border-radius: 12px;
+  background: white;
+  color: var(--ink);
+  font-size: 16px;
+}
+.scan-subtotal-correction span {
+  font-size: 13px;
+  line-height: 1.5;
 }
 .scan-error {
   margin-top: 18px;

@@ -96,7 +96,7 @@ export function receiptTaxCents(value) {
   return Math.round(Number(text) * 100)
 }
 
-export function parseReceipt(text) {
+export function parseReceipt(text, groceryTaxContext) {
   const items = []
   const skipped = []
   let receiptSubtotal = null
@@ -160,7 +160,7 @@ export function parseReceipt(text) {
       source: line,
     })
   }
-  const grocery = groceryReceipt(text)
+  const grocery = groceryReceipt(text, groceryTaxContext)
   return {
     items,
     skipped,
@@ -233,28 +233,37 @@ export function selectReceiptRead(scans) {
     [scan.text, receiptLinesFromTsv(scan.tsv)]
       .filter(Boolean)
       .map((text) => ({
-        ...parseReceipt(text),
+        ...parseReceipt(text, scan.groceryTaxContext),
         text,
         confidence: Number(scan.confidence) || 0,
         recheckedPrices: scan.recheckedPrices || [],
       })),
   )
-  // Use an amount actually read next to SUBTOTAL, not an inferred correction.
-  const subtotals = reads.filter((read) => read.receiptSubtotal !== null)
-  const votes = (value) =>
-    subtotals.filter((read) => read.receiptSubtotal === value).length
-  const expected =
-    [...subtotals].sort(
-      (a, b) =>
-        votes(b.receiptSubtotal) - votes(a.receiptSubtotal) ||
-        b.confidence - a.confidence,
-    )[0]?.receiptSubtotal ?? null
   const sum = (read) =>
     read.items.reduce(
       (total, item) =>
         total + Math.round(Number(item.price) * 100) * item.quantity,
       0,
     )
+  // Prefer a printed SUBTOTAL corroborated by a complete product read,
+  // including when the heading and product table are clearer in different passes.
+  // Never manufacture a subtotal or change a price to make it balance.
+  const subtotals = reads.filter((read) => read.receiptSubtotal !== null)
+  const votes = (value) =>
+    subtotals.filter((read) => read.receiptSubtotal === value).length
+  const itemSums = new Set(
+    reads.filter((read) => read.items.length).map(sum),
+  )
+  const expected =
+    [...subtotals].sort(
+      (a, b) =>
+        Number(itemSums.has(b.receiptSubtotal)) -
+          Number(itemSums.has(a.receiptSubtotal)) ||
+        Number(sum(b) === b.receiptSubtotal) -
+          Number(sum(a) === a.receiptSubtotal) ||
+        votes(b.receiptSubtotal) - votes(a.receiptSubtotal) ||
+        b.confidence - a.confidence,
+    )[0]?.receiptSubtotal ?? null
   const score = (read) =>
     read.items.length * 20 +
     read.confidence +
@@ -327,9 +336,54 @@ export function receiptPriceRegions(tsv) {
     .slice(0, 12)
 }
 
+// A misread final digit in SUBTOTAL can block an otherwise complete import.
+// Only re-read the amount physically beside that label, never infer it from items.
+export function receiptSubtotalRegions(tsv) {
+  const words = String(tsv || '')
+    .split('\n')
+    .flatMap((line, index) => {
+      const c = line.split('\t')
+      const [x, y, width, height] = c.slice(6, 10).map(Number)
+      return c[0] === '5' &&
+        [x, y, width, height].every(Number.isFinite) &&
+        width > 0 &&
+        height > 0
+        ? [
+            {
+              index,
+              token: c.slice(11).join('\t').trim(),
+              x,
+              y,
+              width,
+              height,
+            },
+          ]
+        : []
+    })
+  return words
+    .filter((w) => /^sub[-\s]*total[:;]?$/i.test(w.token))
+    .flatMap((label) => {
+      const price = words
+        .filter(
+          (w) =>
+            /^\$?\d{1,6}[.,]\d{2}$/.test(w.token) &&
+            w.x >= label.x + label.width &&
+            Math.abs(w.y + w.height / 2 - label.y - label.height / 2) <=
+              Math.max(label.height, w.height),
+        )
+        .sort((a, b) => b.x - a.x)[0]
+      return price ? [{ ...price, role: 'subtotal' }] : []
+    })
+    .slice(0, 2)
+}
+
 export function replaceReceiptPrice(scan, region, text, confidence) {
   const price = String(text).trim()
-  if (confidence < 60 || !/^\$?\d{1,6}[.,]\d{2}$/.test(price)) return scan
+  if (
+    confidence < (region.role === 'subtotal' ? 80 : 60) ||
+    !/^\$?\d{1,6}[.,]\d{2}$/.test(price)
+  )
+    return scan
   const lines = scan.tsv.split('\n'),
     cells = lines[region.index]?.split('\t')
   if (!cells || cells[11] !== region.token) return scan
@@ -337,7 +391,17 @@ export function replaceReceiptPrice(scan, region, text, confidence) {
   lines[region.index] = cells.join('\t')
   return {
     ...scan,
-    text: scan.text.replace(region.token, price),
+    text:
+      region.role === 'subtotal'
+        ? scan.text
+            .split('\n')
+            .map((line) =>
+              /^\W*sub[-\s]*total\b/i.test(line)
+                ? line.replace(region.token, price)
+                : line,
+            )
+            .join('\n')
+        : scan.text.replace(region.token, price),
     tsv: lines.join('\n'),
     recheckedPrices: [...(scan.recheckedPrices || []), price],
   }
